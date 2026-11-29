@@ -476,6 +476,9 @@ def cat(
             Option("--aligner", help="Protein aligner",
                    metavar="<diamond|mmseqs2>", case_sensitive=False)
         ] = CatOptions.aligner,
+        rank_refinement: Annotated[bool, Option(
+            "--cat-rank-refinement", help="Refine assigned contig lineages with conservative rank voting."
+        )] = CatOptions.rank_refinement,
         *, execution: ExecutionOptions,
         diamond: DiamondOptions,
         mmseqs: MMseqsOptions,
@@ -486,6 +489,7 @@ def cat(
 
     arguments = CatOptions(
         contigs=contigs,
+        rank_refinement=rank_refinement,
         database=database,
         proteins=proteins,
         alignment=alignment,
@@ -596,6 +600,9 @@ def bat(
             Option("--aligner", help="Protein aligner",
                    metavar="<diamond|mmseqs2>", case_sensitive=False)
         ] = BatOptions.aligner,
+        rank_refinement: Annotated[bool, Option(
+            "--bat-rank-refinement", help="Refine assigned bin lineages with conservative rank voting."
+        )] = BatOptions.rank_refinement,
         *, execution: ExecutionOptions,
         diamond: DiamondOptions,
         mmseqs: MMseqsOptions,
@@ -607,6 +614,7 @@ def bat(
         bins=bins,
         bin_suffix=bin_suffix,
         no_stars=no_stars,
+        rank_refinement=rank_refinement,
         database=database,
         proteins=proteins,
         alignment=alignment,
@@ -798,6 +806,15 @@ def rat(contigs_fasta: Annotated[
         path_to_samtools: Annotated[
             Path, Option("--path_to_samtools", help="Path to Samtools binaries. Supply if RAT cannot find Samtools.", metavar="<EXC>")] = RatOptions.path_to_samtools,
         sort_memory_mib: Annotated[int | None, Option("--sort_memory_mib", min=1, help="SAMtools sort memory per thread in MiB")] = RatOptions.sort_memory_mib,
+        cat_rank_refinement: Annotated[bool, Option(
+            "--cat-rank-refinement", help="Refine contig lineages assigned by CAT."
+        )] = RatOptions.cat_rank_refinement,
+        bat_rank_refinement: Annotated[bool, Option(
+            "--bat-rank-refinement", help="Refine bin lineages assigned by BAT using independent contig support."
+        )] = RatOptions.bat_rank_refinement,
+        direct_rank_refinement: Annotated[bool, Option(
+            "--direct-rank-refinement", help="Refine directly classified read mates using full BLAST6 hit evidence."
+        )] = RatOptions.direct_rank_refinement,
         *, execution: ExecutionOptions,
         diamond: DiamondOptions,
         mmseqs: MMseqsOptions,
@@ -807,6 +824,9 @@ def rat(contigs_fasta: Annotated[
     handle_legacy_taxonomy(taxonomy, database)
     arguments = RatOptions(
         contigs_fasta=contigs_fasta,
+        cat_rank_refinement=cat_rank_refinement,
+        bat_rank_refinement=bat_rank_refinement,
+        direct_rank_refinement=direct_rank_refinement,
         database=database,
         mode=mode,
         output_prefix=output_prefix,

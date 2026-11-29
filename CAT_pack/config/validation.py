@@ -452,7 +452,7 @@ def validate_cat(args: CatOptions | BatOptions, *, reuse: CatSettings | None = N
             memory=execution.memory,
             range_=classification.range_, fraction=classification.fraction,
             log_file=args.log_path, no_stars=args.no_stars,
-            alignment_parsing=classification.alignment_parsing,
+            alignment_parsing=classification.alignment_parsing, rank_refinement=args.rank_refinement,
         )
     elif isinstance(args, CatOptions):
         return CatSettings(
@@ -461,7 +461,8 @@ def validate_cat(args: CatOptions | BatOptions, *, reuse: CatSettings | None = N
             files=files, aligner=aligner,
             memory=execution.memory,
             range_=classification.range_, fraction=classification.fraction,
-            log_file=args.log_path, no_stars=args.no_stars, alignment_parsing=classification.alignment_parsing,
+            log_file=args.log_path, no_stars=args.no_stars,
+            alignment_parsing=classification.alignment_parsing, rank_refinement=args.rank_refinement,
         )
     else:
         raise TypeError(f"Hmmm, that type of options I don't know yet")
@@ -608,6 +609,7 @@ def make_cat_options(args: RatOptions) -> CatOptions:
 
     return CatOptions(
         contigs=args.contigs_fasta,
+        rank_refinement=args.cat_rank_refinement,
         **shared,
     )
 
@@ -623,18 +625,30 @@ def make_bat_options(args: RatOptions) -> BatOptions:
     )
 
     return BatOptions(bins=args.bin_fasta_or_folder, bin_suffix=args.bin_suffix,
-                      **shared)
+                      rank_refinement=args.bat_rank_refinement, **shared)
 
 
 def validate_rat_args(args: RatOptions) -> RatSettings:
     checks = ValErrorCollector()
+    for enabled, letter, stage, supplied in (
+        (args.cat_rank_refinement, "c", "CAT", args.contigs2classification),
+        (args.bat_rank_refinement, "m", "BAT", args.bin2classification),
+        (args.direct_rank_refinement, "r", "Direct-read", args.unmapped2classification),
+    ):
+        if enabled and (letter not in args.mode.value or supplied is not None):
+            checks.add(InputError(f"{stage} rank refinement requires running the {stage} classification stage."))
+    if args.direct_rank_refinement and not args.read_file:
+        checks.add(InputError("Direct-read rank refinement needs read lengths. Supply --read_file."))
+    if args.direct_rank_refinement and args.bit_score_column != 11:
+        checks.add(InputError("Direct-read rank refinement requires the standard BLAST6 columns."))
+    direct_tiny_out = args.diamond.tiny_out and not args.direct_rank_refinement
     if args.mapper not in {"bwa", "bwa-mem2"}:
         checks.add(InputError("Mapper must be bwa or bwa-mem2."))
     aligner_name = checks.check(validate_aligner_options, args)
     files = checks.check(validate_rat_files, args)
     execution = checks.check(validate_execution, args)
     log.info(f"Validating alignment parser settings")
-    parser_settings = checks.check(validate_parser, args.bit_score_column, args.diamond.tiny_out,
+    parser_settings = checks.check(validate_parser, args.bit_score_column, direct_tiny_out,
                                    args.alignment_unmapped is not None)
     log.info(f"Validating classification arguments")
     classification = checks.check(validate_classification, args.range_, args.fraction, parser_settings)
@@ -684,7 +698,7 @@ def validate_rat_args(args: RatOptions) -> RatSettings:
                 threads=execution.threads, sensitivity=args.mmseqs.sensitivity,
                 split_memory_limit=args.mmseqs.split_memory_limit, top=top,
                 compression=args.compress, verbose=execution.verbose,
-                tiny_out=args.diamond.tiny_out, gpu=args.mmseqs.gpu,
+                tiny_out=direct_tiny_out, gpu=args.mmseqs.gpu,
                 search_type=2,
                 comp_bias_corr=args.mmseqs.comp_bias_corr,
             )
@@ -696,7 +710,7 @@ def validate_rat_args(args: RatOptions) -> RatSettings:
                 comp_based_stats=diamond.comp_based_stats,
                 database=database, alignment=files.alignment_unmapped, tmpdir=tmpdir,
                 threads=execution.threads, top=top, compression=args.compress,
-                verbose=execution.verbose, blast_flavour="blastx", tiny_out=args.diamond.tiny_out,
+                verbose=execution.verbose, blast_flavour="blastx", tiny_out=direct_tiny_out,
             )
     else:
         checks.finish()
@@ -713,6 +727,7 @@ def validate_rat_args(args: RatOptions) -> RatSettings:
         mapping_quality=args.mapping_quality, aligner=aligner,
         range_=classification.range_, fraction=classification.fraction,
         no_stars=args.no_stars, alignment_parsing=classification.alignment_parsing,
+        direct_rank_refinement=args.direct_rank_refinement,
     )
 
 

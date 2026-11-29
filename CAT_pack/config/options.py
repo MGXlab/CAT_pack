@@ -89,11 +89,13 @@ class AnnotationOptions(ExecutionOptions):
 @dataclass(frozen=True, kw_only=True)
 class CatOptions(AnnotationOptions):
     contigs: Path
+    rank_refinement: bool = False
 
 
 @dataclass(frozen=True, kw_only=True)
 class BatOptions(AnnotationOptions):
     bins: Path
+    rank_refinement: bool = False
     bin_suffix: str = ".fna"
     range_: Decimal = Decimal("5")
     fraction: Decimal = Decimal("0.3")
@@ -120,6 +122,9 @@ class RatOptions(AnnotationOptions):
     contigs2classification: Path | None = None
     bin2classification: Path | None = None
     read2classification: bool = False
+    cat_rank_refinement: bool = False
+    bat_rank_refinement: bool = False
+    direct_rank_refinement: bool = False
     unmapped2classification: Path | None = None
     mapping_quality: int = 2
     mapper: Literal["bwa", "bwa-mem2"] = "bwa"

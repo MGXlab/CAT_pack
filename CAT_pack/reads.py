@@ -3,16 +3,19 @@
 import subprocess
 import sys
 from dataclasses import field, dataclass
+from itertools import groupby
+from math import isfinite
 from pathlib import Path
-from typing import Iterator
+from typing import Container, Iterator
 
 from CAT_pack import tax
-from CAT_pack.classification import ClassificationEngine
+from CAT_pack.classification import ClassificationEngine, DirectHit
 from CAT_pack.config.settings import RatSettings
 from CAT_pack.io.parsers import FastaParser, FastqParser, optionally_compressed_handle, AlignmentParser, \
     import_contig_lengths
 from CAT_pack.io.reference_mapping import read_fastaid2LCAtaxid
 from CAT_pack.io.writers import ClassificationWriter
+from CAT_pack.results import Classification
 from CAT_pack.tools.aligner import run_aligner
 from CAT_pack.tools.tool_runner import tool_output
 from CAT_pack.utils.errors import ExternalToolError, InputError
@@ -166,6 +169,18 @@ def make_contig_dict(map_result: MappingResult, settings: RatSettings, contig2bi
     map_result.max_primary = max_primary
 
 
+def iter_unmapped_read_sequences(settings: RatSettings, map_result: MappingResult) -> Iterator[tuple[str, str]]:
+    for index, read_file in enumerate(settings.files.read_files, start=1):
+        direction = "fw" if index == 1 else "rev"
+        unmapped_reads = map_result.unmapped_reads[direction]
+        for record in FastqParser(read_file):
+            seq_id = record.name
+            if seq_id not in unmapped_reads and seq_id.endswith(("/1", "/2", "_1", "_2")):
+                seq_id = seq_id[:-2]
+            if seq_id in unmapped_reads:
+                yield f"{seq_id}_{index}", record.sequence
+
+
 def make_unclassified_seq_fasta(settings: RatSettings, map_result: MappingResult,
                                 unclassified_contigs: list[str]) -> None:
     unclassified_seq_ids = set(unclassified_contigs)
@@ -174,19 +189,8 @@ def make_unclassified_seq_fasta(settings: RatSettings, map_result: MappingResult
         for record in FastaParser(settings.files.contigs_fasta):
             if record.name in unclassified_seq_ids:
                 outf.write(f">{record.name}\n{record.sequence}\n")
-
-        for index, seq_fasta in enumerate(settings.files.read_files, start=1):
-            direction = "fw" if index == 1 else "rev"
-            unmapped_reads = map_result.unmapped_reads[direction]
-
-            for record in FastqParser(seq_fasta):
-                seq_id = record.name
-
-                if seq_id not in unmapped_reads and seq_id.endswith(("/1", "/2", "_1", "_2")):
-                    seq_id = seq_id[:-2]
-
-                if seq_id in unmapped_reads:
-                    outf.write(f">{seq_id}_{index}\n{record.sequence}\n")
+        for seq_id, sequence in iter_unmapped_read_sequences(settings, map_result):
+            outf.write(f">{seq_id}\n{sequence}\n")
 
 
 def get_unclassified_contigs(contig2bin, c2c, b2c) -> list[str]:
@@ -300,26 +304,104 @@ def extract_unclassified_sequences(settings: RatSettings, report: Report, result
 def run_rat_alignment(settings: RatSettings, report: Report) -> None:
     run_aligner(settings.aligner, report)
 
+def direct_hit_rows(path: Path, candidates: Container[str]) -> Iterator[tuple[str, DirectHit]]:
+    """Read the original hit window, including competitors beyond RAT's --range."""
+    with optionally_compressed_handle(path, "r") as source:
+        for number, line in enumerate(source, start=1):
+            if not line.strip() or line.startswith("#"):
+                continue
+            columns = line.rstrip("\r\n").split("\t")
+            if len(columns) != 12:
+                raise InputError(f"Expected 12 BLAST6 columns at line {number}.", path=path,
+                                 hint="Supply a full alignment with query coordinates for direct-read refinement.")
+            query = columns[0]
+            if query not in candidates:
+                continue
+            try:
+                start, end = sorted((int(columns[6]), int(columns[7])))
+                bitscore = float(columns[11])
+            except ValueError as error:
+                raise InputError(f"Invalid BLAST6 query coordinates or bitscore at line {number}.",
+                                 path=path) from error
+            if start > 0 and bitscore > 0 and isfinite(bitscore):
+                yield query, DirectHit(columns[1], start, end, bitscore)
+
+
+def refine_direct_reads(
+    settings: RatSettings, result: RatResult, engine: ClassificationEngine,
+    classifications: Classification, hit_taxids: dict[str, str],
+) -> Classification:
+    files = settings.files
+    excluded = result.c2c.keys() | set(result.unclassified_contigs)
+    directions = {"1": "fw", "2": "rev"}
+
+    def unmapped_read_entities() -> Iterator[int]:
+        for entity, name in enumerate(classifications.entities):
+            if name in excluded or name not in classifications.alignment.orf_index:
+                continue
+            read, _, mate = name.rpartition("_")
+            direction = directions.get(mate)
+            if direction is not None and read in result.mapping.unmapped_reads[direction]:
+                yield entity
+
+    anchors = engine.direct_read_anchors(classifications, unmapped_read_entities())
+    if not anchors:
+        return classifications
+
+    if settings.aligner is not None:
+        sequences = ((record.name, record.sequence) for record in FastaParser(files.unclassified_fasta))
+    else:
+        sequences = iter_unmapped_read_sequences(settings, result.mapping)
+    lengths = {name: len(sequence) for name, sequence in sequences if name in anchors}
+    if lengths.keys() != anchors.keys():
+        missing = next(name for name in anchors if name not in lengths)
+        raise InputError(f"Could not find the original sequence for direct read {missing}.",
+                         hint="Use read files matching the RAT mapping and alignment.")
+
+    # The existing map only includes hits retained for ordinary classification.
+    subjects = {hit.subject for _, hit in direct_hit_rows(files.alignment_unmapped, anchors)}
+    missing_subjects = subjects.difference(hit_taxids)
+    if missing_subjects:
+        hit_taxids.update(read_fastaid2LCAtaxid(files.fastaid2LCA, missing_subjects, workers=settings.threads))
+    index = classifications.taxonomy.taxid_index
+    subject_taxa = {subject: index.get(hit_taxids.get(subject), -1) for subject in subjects}
+
+    def hits_by_read() -> Iterator[tuple[str, list[DirectHit]]]:
+        seen = set()
+        rows = direct_hit_rows(files.alignment_unmapped, anchors)
+        for query, group in groupby(rows, key=lambda row: row[0]):
+            if query in seen:
+                raise InputError(f"Alignment hits for {query} are not grouped by query.",
+                                 path=files.alignment_unmapped)
+            seen.add(query)
+            yield query, [hit for _, hit in group]
+
+    return engine.refine_direct_reads(classifications, anchors, hits_by_read(), lengths, subject_taxa)
+
+
 # TODO: maybe integrate this with the run_classification function in pipeline.py
 def write_unmapped2classification(settings: RatSettings, report: Report, result: RatResult) -> None:
     files = settings.files
     alignment = AlignmentParser(files.alignment_unmapped, settings.range_, settings.alignment_parsing, workers=settings.threads).parse()
     report.progress_next()
 
-    taxonomy = tax.Taxonomy.import_nodes(files.nodes)
+    taxonomy = tax.Taxonomy.import_nodes(files.nodes, load_ranks=settings.direct_rank_refinement)
     fastaid2LCAtaxid = read_fastaid2LCAtaxid(files.fastaid2LCA, set(alignment.hit_names), workers=settings.threads)
     taxids_with_multiple_offspring = tax.import_taxids_with_multiple_offspring(files.taxids_with_multiple_offspring)
     report.progress_next()
 
-    classifications = ClassificationEngine(
+    engine = ClassificationEngine(
         taxonomy,
         taxonomy.taxid_of_hits(alignment.hit_names, fastaid2LCAtaxid),
         settings.fraction, settings.threads,
-    ).classify(
+    )
+    classifications = engine.classify(
         EntityType.SEQUENCE,
         {unclassified: [unclassified] for unclassified in result.all_unclassified},
         alignment
     )
+    if settings.direct_rank_refinement:
+        classifications = refine_direct_reads(settings, result, engine, classifications, fastaid2LCAtaxid)
     report.progress_next()
 
     with files.unmapped2classification.open("w") as unmapped_out:

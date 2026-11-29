@@ -2,6 +2,7 @@
 
 import logging
 import sys
+from array import array
 from dataclasses import dataclass
 from decimal import Decimal
 from enum import IntEnum
@@ -18,6 +19,11 @@ from .utils.errors import InputError
 
 log = logging.getLogger("CAT_pack")
 
+MAJOR_RANKS = ("superkingdom", "phylum", "class", "order", "family", "genus", "species")
+RANK_CODES = {rank: index for index, rank in enumerate(MAJOR_RANKS)}
+RANK_CODES["domain"] = RANK_CODES["superkingdom"]
+
+
 class ORF(IntEnum):
     # Missing values must stay outside valid, nonnegative array positions.
     NO_HIT = -1
@@ -26,24 +32,31 @@ class ORF(IntEnum):
 class Taxonomy:
     def __init__(
         self, parents: NDArray[np.int32], taxid_index: dict[str, int], taxids: list[str],
+        rank_codes: NDArray[np.int8] | None = None,
     ) -> None:
         self.root: NDArray[np.int32] | None = None
         self.depth: NDArray[np.int64] | None = None
         self.parents: NDArray[np.int32] = parents
         self.taxid_index: dict[str, int] = taxid_index
         self.taxids: list[str] = taxids
+        self.rank_codes = rank_codes
         self.no_taxid: int = ORF.NO_TAXID
         self.prepare_LCA()
 
     @classmethod
-    def import_nodes(cls, nodes_dmp: Path) -> "Taxonomy":
+    def import_nodes(cls, nodes_dmp: Path, *, load_ranks: bool = False) -> "Taxonomy":
         log.info(f"Loading file {nodes_dmp}.")
 
         taxid2parent: dict[str, str] = {}
+        ranks = array("b") if load_ranks else None
 
         with open(nodes_dmp) as f1:
             for line in f1:
                 line = line.split("\t")
+                if ranks is not None:
+                    if line[0] in taxid2parent or len(line) < 5:
+                        raise InputError("Expected unique taxids with taxonomy ranks.", path=nodes_dmp)
+                    ranks.append(RANK_CODES.get(line[4].strip(), -1))
                 taxid2parent[line[0]] = line[2]
 
         taxids = list(taxid2parent)
@@ -54,7 +67,8 @@ class Taxonomy:
         # internal position to parents internal position
         parents = np.fromiter((taxid_index[taxid2parent[taxid]] for taxid in taxids), dtype=np.int32, count=len(taxids))
 
-        return cls(parents, taxid_index, taxids)
+        rank_codes = np.frombuffer(ranks, dtype=np.int8) if ranks is not None else None
+        return cls(parents, taxid_index, taxids, rank_codes)
 
     def prepare_LCA(self) -> None:
         parents = self.parents

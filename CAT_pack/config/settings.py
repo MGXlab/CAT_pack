@@ -186,6 +186,7 @@ class BatFiles(AnnotationFiles):
 
 @dataclass(frozen=True)
 class CatSettings(ExecutionSettings, ClassificationSettings):
+    rank_refinement: bool = field(default=False, kw_only=True)
     files: CatFiles
     aligner: DiamondSettings | MMseqsSettings  | None
     log_file: Path
@@ -193,6 +194,7 @@ class CatSettings(ExecutionSettings, ClassificationSettings):
 
 @dataclass(frozen=True)
 class BatSettings(ExecutionSettings, ClassificationSettings):
+    rank_refinement: bool = field(default=False, kw_only=True)
     files: BatFiles
     aligner: DiamondSettings | MMseqsSettings  | None
     log_file: Path
@@ -224,6 +226,7 @@ class RatFiles:
 
 @dataclass(frozen=True)
 class RatSettings(ExecutionSettings, ClassificationSettings):
+    direct_rank_refinement: bool = field(default=False, kw_only=True)
     files: RatFiles
     log_file: Path
     bwa: Path | str | None
