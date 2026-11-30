@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import auto, IntEnum
 
 import numpy as np
@@ -43,6 +43,12 @@ class ClassificationStatus(IntEnum):
         }[self]
 
 
+@dataclass(frozen=True, slots=True)
+class LineageExtension:
+    nodes: tuple[int, ...]
+    scores: tuple[float, ...]
+
+
 @dataclass(frozen=True)
 class Classification:
     """Classification of all contigs or bins "entities"
@@ -62,6 +68,7 @@ class Classification:
     weighted: WeightedLCA
     alignment: AlignmentInput
     taxonomy: Taxonomy
+    extensions: dict[int, LineageExtension] = field(default_factory=dict)
 
     def __len__(self) -> int:
         return len(self.entities)

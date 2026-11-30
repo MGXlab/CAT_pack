@@ -193,6 +193,7 @@ class CatSettings(ExecutionSettings, ClassificationSettings):
 
 @dataclass(frozen=True)
 class BatSettings(ExecutionSettings, ClassificationSettings):
+    rank_extension: bool = field(default=False, kw_only=True)
     files: BatFiles
     aligner: DiamondSettings | MMseqsSettings  | None
     log_file: Path

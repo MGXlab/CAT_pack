@@ -436,8 +436,9 @@ class ClassificationParser:
     """Load ORF groups, accepted alignment hits, and their taxonomy data."""
 
     def __init__(self, files: CatFiles | BatFiles, range_: Decimal,
-                 parser_settings: ParserSettings, workers: int = 1) -> None:
+                 parser_settings: ParserSettings, workers: int = 1, load_ranks: bool = False) -> None:
         self.files = files
+        self.load_ranks = load_ranks
         self.range_ = range_
         self.parser_settings = parser_settings
         self.workers = workers
@@ -458,7 +459,7 @@ class ClassificationParser:
                 entity2ORFs[contig] = contig2ORFs.get(contig, [])
 
         alignment = AlignmentParser(self.files.alignment, self.range_, self.parser_settings, workers=self.workers).parse()
-        taxonomy = tax.Taxonomy.import_nodes(self.files.nodes)
+        taxonomy = tax.Taxonomy.import_nodes(self.files.nodes, load_ranks=self.load_ranks)
 
         fastaid2LCAtaxid = read_fastaid2LCAtaxid(self.files.fastaid2LCA, set(alignment.hit_names), workers=self.workers)
         fastaid2taxid = taxonomy.taxid_of_hits(alignment.hit_names, fastaid2LCAtaxid)

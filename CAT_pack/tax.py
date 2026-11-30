@@ -2,12 +2,13 @@
 
 import logging
 import sys
+from array import array
 from dataclasses import dataclass
 from decimal import Decimal
 from enum import IntEnum
 from pathlib import Path
 from time import perf_counter
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any, Iterable, Mapping, Sequence, ClassVar
 
 import numpy as np
 from numpy import dtype, ndarray
@@ -18,6 +19,48 @@ from .utils.errors import InputError
 
 log = logging.getLogger("CAT_pack")
 
+@dataclass(frozen=True)
+class Ranks:
+    domain: str
+    phylum: str
+    class_: str
+    order: str
+    family: str
+    genus: str
+    species: str
+
+    RANKS: ClassVar[tuple[tuple[str, str], ...]] = (
+        ("d", "domain"),
+        ("p", "phylum"),
+        ("c", "class_"),
+        ("o", "order"),
+        ("f", "family"),
+        ("g", "genus"),
+        ("s", "species"),
+    )
+
+    RANK_CODES: ClassVar[dict[str, int]] = {
+        **{attr.rstrip("_"): i for i, (_, attr) in enumerate(RANKS)},
+        "superkingdom": 0,
+    }
+
+    @classmethod
+    def from_string(cls, ranks: str) -> "Ranks":
+        mapping = dict(cls.RANKS)
+        data = {}
+        for part in ranks.split(";"):
+            part = part.strip()
+            if not part:
+                continue
+            prefix, value = part.split("__", 1)
+            data[mapping[prefix]] = value
+        return cls(**data)
+
+    def __str__(self) -> str:
+        return ";".join(
+            f"{prefix}__{getattr(self, attribute)}" for prefix, attribute in self.RANKS
+        )
+
 class ORF(IntEnum):
     # Missing values must stay outside valid, nonnegative array positions.
     NO_HIT = -1
@@ -26,24 +69,29 @@ class ORF(IntEnum):
 class Taxonomy:
     def __init__(
         self, parents: NDArray[np.int32], taxid_index: dict[str, int], taxids: list[str],
+        rank_codes: NDArray[np.int8] | None = None,
     ) -> None:
         self.root: NDArray[np.int32] | None = None
         self.depth: NDArray[np.int64] | None = None
         self.parents: NDArray[np.int32] = parents
         self.taxid_index: dict[str, int] = taxid_index
         self.taxids: list[str] = taxids
+        self.rank_codes = rank_codes
         self.no_taxid: int = ORF.NO_TAXID
         self.prepare_LCA()
 
     @classmethod
-    def import_nodes(cls, nodes_dmp: Path) -> "Taxonomy":
+    def import_nodes(cls, nodes_dmp: Path, load_ranks: bool = False) -> "Taxonomy":
         log.info(f"Loading file {nodes_dmp}.")
 
         taxid2parent: dict[str, str] = {}
+        ranks = array("b") if load_ranks else None
 
         with open(nodes_dmp) as f1:
             for line in f1:
                 line = line.split("\t")
+                if ranks is not None:
+                    ranks.append(Ranks.RANK_CODES.get(line[4].strip(), -1))
                 taxid2parent[line[0]] = line[2]
 
         taxids = list(taxid2parent)
@@ -54,7 +102,8 @@ class Taxonomy:
         # internal position to parents internal position
         parents = np.fromiter((taxid_index[taxid2parent[taxid]] for taxid in taxids), dtype=np.int32, count=len(taxids))
 
-        return cls(parents, taxid_index, taxids)
+        rank_codes = np.frombuffer(ranks, dtype=np.int8) if ranks is not None else None
+        return cls(parents, taxid_index, taxids, rank_codes)
 
     def prepare_LCA(self) -> None:
         parents = self.parents
@@ -478,40 +527,26 @@ def convert_to_official_names(
             taxid2name: dict[str, str],
             scores: list[str] | None = None,
     ) -> list[str]:
-    official_ranks = ["superkingdom", "phylum", "class", "order", "family",
-                      "genus", "species"]
-    lineage_ranks = [taxid2rank[taxid.rstrip("*")] for taxid in lineage]
+    official_names = ["no support"] * len(Ranks.RANKS)
 
-    official_names = ["no support"] * 7
+    for index, taxid in enumerate(lineage):
+        starred = taxid.endswith("*")
+        taxid = taxid.rstrip("*")
 
-    for i, rank in enumerate(official_ranks):
-        if rank in lineage_ranks:
-            index = lineage_ranks.index(rank)
+        code = Ranks.RANK_CODES.get(taxid2rank[taxid])
+        if code is None or official_names[code] != "no support":
+            continue
 
-            taxid = lineage[index]
-            starred = taxid.endswith("*")
-            taxid = taxid.rstrip("*")
-            name = taxid2name[taxid]
+        name = taxid2name[taxid] + ("*" if starred else "")
+        official_names[code] = f"{name}: {scores[index]}" if scores is not None else name
 
-            if starred: name += "*"
-
-            if scores is not None:
-                official_names[i] = f"{name}: {scores[index]}"
-            else:
-                official_names[i] = name
-
-    # Fill the official lineage with NAs if a lower classification is present.
-    index_lowest_classification = 0
-    for i, name in enumerate(official_names):
-        if name != "no support":
-            index_lowest_classification = i
-
-    for i in range(index_lowest_classification):
+    # Ranks lower than the lowest classification without support become are set to NA.
+    lowest = max((i for i, n in enumerate(official_names) if n != "no support"), default=0)
+    for i in range(lowest):
         if official_names[i] == "no support":
             official_names[i] = "NA"
 
     return official_names
-
 
 if __name__ == "__main__":
     sys.exit("Run \'CAT_pack\' to run CAT, BAT, or RAT.")

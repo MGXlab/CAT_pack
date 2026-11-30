@@ -453,6 +453,7 @@ def validate_cat(args: CatOptions | BatOptions, *, reuse: CatSettings | None = N
             range_=classification.range_, fraction=classification.fraction,
             log_file=args.log_path, no_stars=args.no_stars,
             alignment_parsing=classification.alignment_parsing,
+            rank_extension=args.rank_extension,
         )
     elif isinstance(args, CatOptions):
         return CatSettings(

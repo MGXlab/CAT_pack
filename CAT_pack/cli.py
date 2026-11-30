@@ -596,6 +596,9 @@ def bat(
             Option("--aligner", help="Protein aligner",
                    metavar="<diamond|mmseqs2>", case_sensitive=False)
         ] = BatOptions.aligner,
+        rank_extension: Annotated[bool, Option(
+            "--rank_extension", help="Extend bin lineages assigned by BAT using independent contig support evidence."
+        )] = BatOptions.rank_extension,
         *, execution: ExecutionOptions,
         diamond: DiamondOptions,
         mmseqs: MMseqsOptions,
@@ -607,6 +610,7 @@ def bat(
         bins=bins,
         bin_suffix=bin_suffix,
         no_stars=no_stars,
+        rank_extension=rank_extension,
         database=database,
         proteins=proteins,
         alignment=alignment,
@@ -798,6 +802,9 @@ def rat(contigs_fasta: Annotated[
         path_to_samtools: Annotated[
             Path, Option("--path_to_samtools", help="Path to Samtools binaries. Supply if RAT cannot find Samtools.", metavar="<EXC>")] = RatOptions.path_to_samtools,
         sort_memory_mib: Annotated[int | None, Option("--sort_memory_mib", min=1, help="SAMtools sort memory per thread in MiB")] = RatOptions.sort_memory_mib,
+        rank_extension: Annotated[bool, Option(
+            "--rank_extension", help="Extend bin lineages assigned by BAT using independent contig support evidence."
+        )] = RatOptions.bat_rank_extension,
         *, execution: ExecutionOptions,
         diamond: DiamondOptions,
         mmseqs: MMseqsOptions,
@@ -807,6 +814,7 @@ def rat(contigs_fasta: Annotated[
     handle_legacy_taxonomy(taxonomy, database)
     arguments = RatOptions(
         contigs_fasta=contigs_fasta,
+        bat_rank_extension=rank_extension,
         database=database,
         mode=mode,
         output_prefix=output_prefix,

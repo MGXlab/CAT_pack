@@ -1,8 +1,12 @@
 """Shared taxonomic classification engine for CAT and BAT"""
 import logging
+from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace, dataclass
 from decimal import Decimal
+from functools import lru_cache
 from itertools import chain
+from math import fsum
 from typing import Mapping, Sequence
 
 import numpy as np
@@ -10,7 +14,7 @@ import numpy as np
 from CAT_pack.utils.typing import EntityType
 from . import tax
 from .io.parsers import AlignmentInput
-from .results import Classification, ClassificationStatus
+from .results import Classification, ClassificationStatus, LineageExtension
 
 log = logging.getLogger("CAT_pack")
 
@@ -31,6 +35,7 @@ class ClassificationEngine:
 
     def classify(
         self, entity_type: EntityType, entity2ORFs: Mapping[str, Sequence[str]], alignment: AlignmentInput,
+        rank_extension: bool = False, contig2ORFs: Mapping[str, Sequence[str]] | None = None,
     ) -> Classification:
         log.info(f"Starting classification calculation: {len(entity2ORFs)} {entity_type}.")
         orf_entities_names = sorted(entity2ORFs)
@@ -67,7 +72,7 @@ class ClassificationEngine:
             default=ClassificationStatus.ASSIGNED.value,
         )
 
-        return Classification(
+        result = Classification(
             entity_type=entity_type,
             entities=orf_entities_names,
             status=classification_status,
@@ -84,6 +89,11 @@ class ClassificationEngine:
             alignment=alignment,
             taxonomy=self.taxonomy,
         )
+        if rank_refinement and contig2ORFs is not None:
+            orf_contigs = {orf: contig for contig, orfs in contig2ORFs.items() for orf in orfs}
+            result = RankExtension(self.taxonomy).exstend_orf_classification(result, orf_contigs)
+            log.info("Rank extension extended %d bin assignments.", len(result.extensions))
+        return result
 
     def per_ORF_stats(self, ORF_names: Sequence[str], alignment: AlignmentInput):
         n_ORFs = len(ORF_names)
@@ -142,3 +152,127 @@ class ClassificationEngine:
         return (ORF2alignment_index, ORF_has_hits, LCA_per_ORF, n_hits_per_ORF,
                 n_hits_w_tax_per_ORF, top_bitscore_per_ORF)
 
+# TODO: move to settings/options and make validation for it.
+@dataclass(frozen=True)
+class VoteSettings:
+    majority: float = 0.7   # bitscore, per contig, and contig overal average must be above this majority fraction
+    min_support: int = 3    # minimum support that must be in x contig and x orfs in those contigs
+
+
+class RankExtension:
+    def __init__(self, taxonomy: tax.Taxonomy, settings: VoteSettings = VoteSettings()):
+        self.taxonomy = taxonomy
+        self.settings = settings
+        self.rank_codes = taxonomy.rank_codes
+        self.lineage = lru_cache()(taxonomy.find_lineage)
+        self.ranked_lineage = lru_cache()(self.get_ranked_lineage)
+
+    def get_ranked_lineage(self, taxon)-> tuple[int, ...]:
+        """Gives back the lineage enumerated for a taxon id
+
+        for each rank level that is not assenged uet it will return a -1
+        """
+        lineage = [-1] * len(self.taxonomy.rank_codes)
+        for node in reversed(self.lineage(taxon)):
+            rank = self.rank_codes[node]
+            if rank >= 0: lineage[rank] = node
+        return tuple(lineage)
+
+    def get_leaf(self, result, entity) -> int | None:
+        """Gives back the taxon if eligible for exstentsion"""
+        assignments = result.get_assignments(entity)
+        if len(assignments) != 1:
+            return None
+
+        taxon = int(result.weighted.assignment_taxon[assignments.start])
+        lineage = self.lineage(taxon)
+
+        # This is copied over from the RAT code,
+        # would be interesting to see what happens if you try to exstend
+        # when the lineage ends on 131567.
+        if len(lineage) <= 1 or (len(lineage) == 2 and self.taxonomy.taxids[taxon] == "131567"):
+            return None
+
+        if self.ranked_lineage(taxon)[-1] < 0:
+            return taxon
+        else:
+            return None
+
+    def exstend_orf_classification(self, result, ORF2LCA):
+        extensions = {}
+        for entity in range(len(result)):
+            leaf = self.get_leaf(result, entity)
+            if leaf is None:
+                continue
+
+            orfs = result.get_orfs(entity)
+            evidence = []
+            for index in range(orfs.start, orfs.stop):
+                taxon = int(result.orf_lca[index])
+                bitscore = int(result.orf_top_bitscore[index])
+
+                # Check if the ORF has a positive bitscore and taxon assigned to it.
+                if taxon >= 0 and bitscore > 0:
+                    contig = ORF2LCA[result.orf_names[index]]
+                    evidence.append((contig, taxon, bitscore))
+
+            tip = self.vote(leaf, evidence)
+
+            # Check if the new tip isn't the same as the old leaf (tip)
+            if tip != leaf:
+                # Get the lineage from below the leaf to the new tip
+                lineage = tuple(map(int, reversed(self.lineage(tip))))
+                nodes = lineage[lineage.index(leaf) + 1:]
+
+                node_totals = defaultdict(float)
+                for _, taxon, bitscore in evidence:
+                    for ancestor in self.lineage(taxon):
+                        node_totals[ancestor] += bitscore
+
+                scores_list = []
+                total = sum(score for _, _, score in evidence)
+                for node in nodes:
+                    scores_list.append(node_totals[node] / total)
+
+                scores = tuple(scores_list)
+
+                extensions[entity] = LineageExtension(nodes, scores)
+
+        return replace(result, extensions=extensions)
+
+    def vote(self, leaf: int, evidence: Sequence[tuple[str, int, int]]) -> int:
+        lineage = self.ranked_lineage(leaf)
+        known_ranks = [rank for rank, node in enumerate(lineage) if node >= 0]
+        start_rank = max(known_ranks) + 1
+
+        for rank in range(start_rank, len(tax.Ranks.RANKS)):
+            votes = Counter()
+            n_orfs = Counter()
+            per_contig = defaultdict(Counter)
+
+            for contig, taxon, bitscore in evidence:
+                child = self.ranked_lineage(taxon)[rank]
+                # only count ORFs that land on a descendant of the leaf at this rank
+                if child < 0 or child == leaf or leaf not in self.lineage(child):
+                    continue
+                votes[child] += bitscore
+                n_orfs[child] += 1
+                per_contig[contig][child] += bitscore
+
+            if not votes:
+                continue
+
+            best = max(votes, key=votes.get)
+            if votes[best] <= self.settings.majority * sum(votes.values()):
+                break
+
+            fractions = [contig[best] / sum(contig.values()) for contig in per_contig.values()]
+            n_majority = sum(f > self.settings.majority for f in fractions)
+            average = fsum(fractions) / len(fractions)
+
+            if n_majority < self.settings.min_support or average <= self.settings.majority:
+                break
+
+            leaf = best
+
+        return leaf

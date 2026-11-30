@@ -172,8 +172,10 @@ def run_classification(settings: CatSettings | BatSettings, report: Report) -> t
     """Load inputs, classify all entities, then write their reports."""
     files: CatFiles | BatFiles = settings.files
     log = logging.getLogger("CAT_pack")
+    rank_extension = isinstance(settings, BatSettings) and settings.rank_extension
     inputs = ClassificationParser(
-        files, settings.range_, parser_settings=settings.alignment_parsing, workers=settings.threads
+        files, settings.range_, parser_settings=settings.alignment_parsing, workers=settings.threads,
+        load_ranks=rank_extension,
     ).parse()
     check_orfs_match_contigs(
         inputs.contig_names, inputs.contig2ORFs, files.proteins_fasta
@@ -188,7 +190,8 @@ def run_classification(settings: CatSettings | BatSettings, report: Report) -> t
     total = len(inputs.entity2ORFs)
     report("Classify", Status.RUNNING, 0, total)
     result = engine.classify(
-        inputs.entity_type, inputs.entity2ORFs, inputs.alignment
+        inputs.entity_type, inputs.entity2ORFs, inputs.alignment,
+        rank_extension=rank_extension, contig2ORFs=inputs.contig2ORFs,
     )
 
     log.info(

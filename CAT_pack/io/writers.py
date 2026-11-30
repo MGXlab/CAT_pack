@@ -134,6 +134,10 @@ class ClassificationWriter:
         total = Decimal(int(weighted.total[entity]))
         score_strings: dict[int, str] = {}
 
+        rank_extensions = result.extensions.get(entity)
+        if rank_extensions is not None:
+            reason += " [rank extended]"
+
         for index, assignment in enumerate(assignments, start=1):
             label = "taxid assigned"
             if len(assignments) > 1:
@@ -149,6 +153,9 @@ class ClassificationWriter:
                     text = f"{Decimal(score) / total:.2f}"
                     score_strings[score] = text
                 score_parts.append(text)
+            if rank_extensions is not None:
+                lineage += ";" + ";".join(result.taxonomy.taxids[node] for node in rank_extensions.nodes)
+                score_parts.extend(f"{score:.6f}" for score in rank_extensions.scores)
             scores = ";".join(score_parts)
             self.classification_out.write(
                 f"{entity_id}\t{label}\t{reason}\t{lineage}\t{scores}{comparison}\n"
