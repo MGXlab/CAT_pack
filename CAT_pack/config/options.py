@@ -90,6 +90,11 @@ class AnnotationOptions(ExecutionOptions):
 class CatOptions(AnnotationOptions):
     contigs: Path
 
+@dataclass(frozen=True)
+class RankExtendVoteOptions:
+    majority: float = 0.7   # bitscore, per contig, and contig overal average must be above this majority fraction
+    min_support: int = 3    # minimum support that must be in x contig and x orfs in those contigs
+
 
 @dataclass(frozen=True, kw_only=True)
 class BatOptions(AnnotationOptions):
@@ -99,6 +104,7 @@ class BatOptions(AnnotationOptions):
     range_: Decimal = Decimal("5")
     fraction: Decimal = Decimal("0.3")
     output_prefix: Path = Path("out.BAT")
+    RankExtendVoteOptions: RankExtendVoteOptions = field(default_factory=RankExtendVoteOptions)
 
 class RatMode(str, Enum):
     MCR = "mcr"
@@ -122,6 +128,7 @@ class RatOptions(AnnotationOptions):
     bin2classification: Path | None = None
     read2classification: bool = False
     bat_rank_extension: bool = False
+    RankExtendVoteOptions: RankExtendVoteOptions = field(default_factory=RankExtendVoteOptions)
     unmapped2classification: Path | None = None
     mapping_quality: int = 2
     mapper: Literal["bwa", "bwa-mem2"] = "bwa"

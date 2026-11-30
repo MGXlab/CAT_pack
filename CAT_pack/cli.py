@@ -23,7 +23,7 @@ from .cli_options import (
     DiamondPathOption, diamond_options, execution_options, mmseqs_options, memory_options, with_option_groups,
 )
 from .config.options import BatOptions, CatOptions, ExecutionOptions, DiamondOptions, MMseqsOptions, PrepareOptions, \
-    MemoryOptions, DownloadOptions, RatMode, RatOptions, AddNamesOptions, SummariseOptions
+    MemoryOptions, DownloadOptions, RatMode, RatOptions, AddNamesOptions, SummariseOptions, RankExtendVoteOptions
 from .config.validation import get_file_names, make_prefix
 from .pipeline import build_plan, run_download, run
 from .progress import ProgressTracker
@@ -599,6 +599,17 @@ def bat(
         rank_extension: Annotated[bool, Option(
             "--rank_extension", help="Extend bin lineages assigned by BAT using independent contig support evidence."
         )] = BatOptions.rank_extension,
+        majority: Annotated[float, Option(
+            "--majority_fraction",
+            min=0,
+            max=1,
+            help="bitscore, per contig, and contig overal average must be above this majority fraction",
+        )] = RankExtendVoteOptions.majority,
+        min_support: Annotated[int, Option(
+            "--min_support",
+            min=1,
+            help="minimum support that must be in x contig and x orfs in those contigs",
+        )] = RankExtendVoteOptions.min_support,
         *, execution: ExecutionOptions,
         diamond: DiamondOptions,
         mmseqs: MMseqsOptions,
@@ -611,6 +622,7 @@ def bat(
         bin_suffix=bin_suffix,
         no_stars=no_stars,
         rank_extension=rank_extension,
+        RankExtendVoteOptions=RankExtendVoteOptions(majority=majority, min_support=min_support),
         database=database,
         proteins=proteins,
         alignment=alignment,
@@ -805,6 +817,17 @@ def rat(contigs_fasta: Annotated[
         rank_extension: Annotated[bool, Option(
             "--rank_extension", help="Extend bin lineages assigned by BAT using independent contig support evidence."
         )] = RatOptions.bat_rank_extension,
+        majority: Annotated[float, Option(
+            "--majority_fraction",
+            min=0,
+            max=1,
+            help="bitscore, per contig, and contig overal average must be above this majority fraction",
+        )] = RankExtendVoteOptions.majority,
+        min_support: Annotated[int, Option(
+            "--min_support",
+            min=1,
+            help="minimum support that must be in x contig and x orfs in those contigs",
+        )] = RankExtendVoteOptions.min_support,
         *, execution: ExecutionOptions,
         diamond: DiamondOptions,
         mmseqs: MMseqsOptions,
@@ -815,6 +838,7 @@ def rat(contigs_fasta: Annotated[
     arguments = RatOptions(
         contigs_fasta=contigs_fasta,
         bat_rank_extension=rank_extension,
+        RankExtendVoteOptions=RankExtendVoteOptions(majority=majority, min_support=min_support),
         database=database,
         mode=mode,
         output_prefix=output_prefix,

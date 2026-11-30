@@ -7,7 +7,8 @@ from decimal import Decimal
 from pathlib import Path
 
 from .options import AlignerName, BatOptions, CatOptions, ExecutionOptions, DiamondOptions, PrepareOptions, \
-    MemoryOptions, DownloadOptions, RatOptions, AnnotationOptions, AddNamesOptions, SummariseOptions, MMseqsOptions
+    MemoryOptions, DownloadOptions, RatOptions, AnnotationOptions, AddNamesOptions, SummariseOptions, MMseqsOptions, \
+    RankExtendVoteOptions
 from .settings import (
     BatFiles, BatSettings, CatFiles, CatSettings, ClassificationSettings, DatabaseFiles, DiamondParameters,
     DiamondPrepareSettings, DiamondSettings, ExecutionSettings, MMseqsPrepareSettings, MMseqsSettings,
@@ -57,6 +58,15 @@ def validate_classification(range_, fraction, parser_settings) -> Classification
     log.info(f"Checked Fraction parameter: {fraction}")
     checks.finish()
     return ClassificationSettings(range_, fraction, parser_settings)
+
+
+def validate_vote(options: RankExtendVoteOptions) -> RankExtendVoteOptions:
+    checks = ValErrorCollector()
+    majority = checks.check(check_number, options.majority, "Majority fraction", 0, 1)
+    # TODO: make check_integer also accept only a minimum and actually check it
+    min_support = checks.check(check_integer, options.min_support, "Minimum support", 1, 123123123123)
+    checks.finish()
+    return RankExtendVoteOptions(majority=float(majority), min_support=min_support)
 
 
 def validate_memory(options: MemoryOptions) -> MemorySettings:
@@ -398,6 +408,10 @@ def validate_cat(args: CatOptions | BatOptions, *, reuse: CatSettings | None = N
                                     args.alignment is not None))
     log.info(f"Validating classification arguments")
     classification = checks.check(validate_classification, args.range_, args.fraction, parser_settings)
+    vote = None
+    if isinstance(args, BatOptions):
+        log.info("Validating rank extension vote")
+        vote = checks.check(validate_vote, args.RankExtendVoteOptions)
     log.info(f"Validating alignment arguments")
     aligner_name = checks.check(validate_aligner_options, args)
     top = checks.check(check_integer, args.top, "top", 0, 100)
@@ -454,6 +468,7 @@ def validate_cat(args: CatOptions | BatOptions, *, reuse: CatSettings | None = N
             log_file=args.log_path, no_stars=args.no_stars,
             alignment_parsing=classification.alignment_parsing,
             rank_extension=args.rank_extension,
+            vote=vote,
         )
     elif isinstance(args, CatOptions):
         return CatSettings(
@@ -623,8 +638,13 @@ def make_bat_options(args: RatOptions) -> BatOptions:
         log_file=args.log_path
     )
 
-    return BatOptions(bins=args.bin_fasta_or_folder, bin_suffix=args.bin_suffix,
-                      **shared)
+    return BatOptions(
+        bins=args.bin_fasta_or_folder,
+        bin_suffix=args.bin_suffix,
+        rank_extension=args.bat_rank_extension,
+        RankExtendVoteOptions=args.RankExtendVoteOptions,
+        **shared,
+    )
 
 
 def validate_rat_args(args: RatOptions) -> RatSettings:

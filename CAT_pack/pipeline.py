@@ -192,6 +192,7 @@ def run_classification(settings: CatSettings | BatSettings, report: Report) -> t
     result = engine.classify(
         inputs.entity_type, inputs.entity2ORFs, inputs.alignment,
         rank_extension=rank_extension, contig2ORFs=inputs.contig2ORFs,
+        vote=settings.vote if isinstance(settings, BatSettings) else None,
     )
 
     log.info(
