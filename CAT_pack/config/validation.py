@@ -15,7 +15,7 @@ from .settings import (
     DownloadFile, DownloadOutputs, DownloadSettings, NRUrls, GTDBUrls, GTDBDownloadOutputs, RatFiles, RatSettings,
     AddNamesSettings, AddNamesFiles, ParserSettings, SummariseSettings, SummariseFiles,
 )
-from ..io.parsers import BinParser
+from ..io.parsers import BinParser, FastqParser
 from ..utils.check import (
     check_db_file, check_diamond, check_fasta_file, check_folder, check_integer, check_number,
     check_output_prefix, check_outputs, check_pyrodigal, check_file_not_empty, check_file,
@@ -479,11 +479,28 @@ def validate_rat_files(args: RatOptions) -> RatFiles:
 
     # Check the optional arguments and argument combinations
     read_files = []
+    normalize_interlaced_names = False
     if args.read_file:
-        if len(args.read_file) > 2:
+        if args.interlaced and len(args.read_file) != 1:
+            checks.add(InputError(
+                "--interlaced needs only one --read_file.",
+                hint="Use one interleaved FASTQ with --interlaced, or use "
+                     "--read_file twice for seperate pair end fastq files.",
+            ))
+        elif not args.interlaced and len(args.read_file) > 2:
             checks.add(InputError("Too many read files", hint="supply one or two read files."))
+
         for read_file in args.read_file:
-            read_files.append(checks.check(check_file_not_empty, read_file, "Read file"))
+            path = checks.check(check_file_not_empty, read_file, "Read file")
+            read_files.append(path)
+            if args.interlaced and len(args.read_file) == 1 and path is not None:
+                parser = FastqParser(path, interlaced=True)
+                checks.check(parser.validate)
+                normalize_interlaced_names = parser.normalize_for_bwa
+    elif args.interlaced:
+        checks.add(InputError(
+            "--interlaced needs only one --read_file."
+        ))
 
     mapping_sam = None
     mapping_bam = None
@@ -572,7 +589,8 @@ def validate_rat_files(args: RatOptions) -> RatFiles:
         bin_abundance=Path(f"{prefix}.RAT.bin.reads.txt") if bins else None,
         read_classification=Path(f"{prefix}.RAT.read2classification.txt") if args.read2classification else None,
         fastaid2LCA=fastaid2LCA,
-        taxids_with_multiple_offspring=taxids_with_multiple_offspring
+        taxids_with_multiple_offspring=taxids_with_multiple_offspring,
+        normalize_interlaced_names=normalize_interlaced_names,
     )
     output_files += [files.contig_abundance, files.complete_abundance]
     if files.bin_abundance is not None: output_files.append(files.bin_abundance)
@@ -699,6 +717,7 @@ def validate_rat_args(args: RatOptions) -> RatSettings:
         files=files, log_file=args.log_path,
         bwa=bwa, samtools=samtools,
         mapper=args.mapper,
+        interlaced=args.interlaced,
         sort_memory_mib=args.sort_memory_mib,
         threads=execution.threads, quiet=execution.quiet,
         verbose=execution.verbose, debug=execution.debug,
