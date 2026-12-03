@@ -479,28 +479,7 @@ def validate_rat_files(args: RatOptions) -> RatFiles:
 
     # Check the optional arguments and argument combinations
     read_files = []
-    normalize_interlaced_names = False
-    if args.read_file:
-        if args.interlaced and len(args.read_file) != 1:
-            checks.add(InputError(
-                "--interlaced needs only one --read_file.",
-                hint="Use one interleaved FASTQ with --interlaced, or use "
-                     "--read_file twice for seperate pair end fastq files.",
-            ))
-        elif not args.interlaced and len(args.read_file) > 2:
-            checks.add(InputError("Too many read files", hint="supply one or two read files."))
 
-        for read_file in args.read_file:
-            path = checks.check(check_file_not_empty, read_file, "Read file")
-            read_files.append(path)
-            if args.interlaced and len(args.read_file) == 1 and path is not None:
-                parser = FastqParser(path, interlaced=True)
-                checks.check(parser.validate)
-                normalize_interlaced_names = parser.normalize_for_bwa
-    elif args.interlaced:
-        checks.add(InputError(
-            "--interlaced needs only one --read_file."
-        ))
 
     mapping_sam = None
     mapping_bam = None
@@ -566,7 +545,29 @@ def validate_rat_files(args: RatOptions) -> RatFiles:
             "Branching taxids",
         )
 
+    normalize_interlaced_names = False
+    if args.read_file:
+        if args.interlaced and len(args.read_file) != 1:
+            checks.add(InputError(
+                "--interlaced needs only one --read_file.",
+                hint="Use one interleaved FASTQ with --interlaced, or use "
+                     "--read_file twice for seperate pair end fastq files.",
+            ))
+        elif not args.interlaced and len(args.read_file) > 2:
+            checks.add(InputError("Too many read files", hint="supply one or two read files."))
 
+        for read_file in args.read_file:
+            path = checks.check(check_file_not_empty, read_file, "Read file")
+            read_files.append(path)
+            if args.interlaced and len(args.read_file) == 1 and path is not None:
+                log.warning("Starting interleaved read file validation, this may take a while...")
+                parser = FastqParser(path, interlaced=True)
+                checks.check(parser.validate)
+                normalize_interlaced_names = parser.normalize_for_bwa
+    elif args.interlaced:
+        checks.add(InputError(
+            "--interlaced needs only one --read_file."
+        ))
 
     files = RatFiles(
         contigs_fasta=args.contigs_fasta,
