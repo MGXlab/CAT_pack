@@ -359,12 +359,12 @@ def validate_cat_files(args: CatOptions | BatOptions, aligner: AlignerName | Non
     outputs = [orf_report, report]
     proteins_gff = None
     intermediate_prefix = f"{prefix}.concatenated" if is_bat else str(prefix)
+    suffix = ".gz" if args.compress else ""
     if reuse is None and args.proteins is None:
-        proteins = Path(f"{intermediate_prefix}.predicted_proteins.faa")
-        proteins_gff = Path(f"{intermediate_prefix}.predicted_proteins.gff")
+        proteins = Path(f"{intermediate_prefix}.predicted_proteins.faa{suffix}")
+        proteins_gff = Path(f"{intermediate_prefix}.predicted_proteins.gff{suffix}")
         outputs.extend((proteins, proteins_gff))
     if reuse is None and args.alignment is None:
-        suffix = ".gz" if args.compress else ""
         alignment = Path(f"{intermediate_prefix}.alignment.{aligner or args.aligner}{suffix}")
         outputs.append(alignment)
 
@@ -465,6 +465,7 @@ def validate_cat(args: CatOptions | BatOptions, *, reuse: CatSettings | None = N
 def validate_rat_files(args: RatOptions) -> RatFiles:
     checks = ValErrorCollector()
     prefix = str(args.output_prefix)
+    suffix = ".gz" if args.compress else ""
     output_files = []
     checks.check(check_fasta_file, args.contigs_fasta, "Contigs FASTA")
     nodes = checks.check(check_file_not_empty, args.database / "nodes.dmp", "Taxonomy nodes file")
@@ -580,10 +581,9 @@ def validate_rat_files(args: RatOptions) -> RatFiles:
         contigs2classification=c2c if "c" in args.mode.value else None,
         bin2classification=(args.bin2classification or Path(f"{prefix}.BAT.bin2classification.txt")) if "m" in args.mode.value else None,
         unmapped2classification=(args.unmapped2classification or Path(f"{prefix}.RAT.unmapped2classification.txt")) if direct else None,
-        unclassified_fasta=Path(f"{prefix}.RAT.unclassified.fna") if direct else None,
+        unclassified_fasta=Path(f"{prefix}.RAT.unclassified.fna{suffix}") if direct else None,
         alignment_unmapped=(args.alignment_unmapped or Path(
-            f"{prefix}.RAT.unclassified.alignment.{args.aligner}"
-            f"{'.gz' if args.compress else ''}")) if direct else None,
+            f"{prefix}.RAT.unclassified.alignment.{args.aligner}{suffix}")) if direct else None,
         contig_abundance=Path(f"{prefix}.RAT.contig.abundance.txt"),
         complete_abundance=Path(f"{prefix}.RAT.complete.abundance.txt"),
         bin_abundance=Path(f"{prefix}.RAT.bin.reads.txt") if bins else None,

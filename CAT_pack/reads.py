@@ -194,7 +194,7 @@ def make_unclassified_seq_fasta(settings: RatSettings, map_result: MappingResult
                                 unclassified_contigs: list[str]) -> None:
     unclassified_seq_ids = set(unclassified_contigs)
 
-    with settings.files.unclassified_fasta.open("w") as outf:
+    with optionally_compressed_handle(settings.files.unclassified_fasta, "w") as outf:
         for record in FastaParser(settings.files.contigs_fasta):
             if record.name in unclassified_seq_ids:
                 outf.write(f">{record.name}\n{record.sequence}\n")
