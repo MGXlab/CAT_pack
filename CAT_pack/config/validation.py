@@ -545,29 +545,28 @@ def validate_rat_files(args: RatOptions) -> RatFiles:
             "Branching taxids",
         )
 
-    normalize_interlaced_names = False
-    if args.read_file:
-        if args.interlaced and len(args.read_file) != 1:
-            checks.add(InputError(
-                "--interlaced needs only one --read_file.",
-                hint="Use one interleaved FASTQ with --interlaced, or use "
-                     "--read_file twice for seperate pair end fastq files.",
-            ))
-        elif not args.interlaced and len(args.read_file) > 2:
-            checks.add(InputError("Too many read files", hint="supply one or two read files."))
-
-        for read_file in args.read_file:
-            path = checks.check(check_file_not_empty, read_file, "Read file")
-            read_files.append(path)
-            if args.interlaced and len(args.read_file) == 1 and path is not None:
-                log.warning("Starting interleaved read file validation, this may take a while...")
-                parser = FastqParser(path, interlaced=True)
-                checks.check(parser.validate)
-                normalize_interlaced_names = parser.normalize_for_bwa
-    elif args.interlaced:
+    reformat_interlaced_names = False
+    if args.interlaced and len(args.read_file) != 1:
         checks.add(InputError(
-            "--interlaced needs only one --read_file."
+            "--interlaced needs only one --read_file.",
+            hint="Use one interleaved FASTQ with --interlaced, or use "
+                 "--read_file twice for separate paired-end FASTQ files.",
         ))
+    elif len(args.read_file) > 2:
+        checks.add(InputError(
+            "Too many read files",
+            hint="supply one or two read files.",
+        ))
+
+    for read_file in args.read_file:
+        path = checks.check(check_file_not_empty, read_file, "Read file")
+        read_files.append(path)
+
+    if args.interlaced and len(args.read_file) == 1 and read_files[0] is not None:
+        log.warning("Starting interleaved read file validation, this may take a while...")
+        parser = FastqParser(read_files[0], interlaced=True)
+        checks.check(parser.validate)
+        reformat_interlaced_names = parser.reformat_for_bwa
 
     files = RatFiles(
         contigs_fasta=args.contigs_fasta,
@@ -591,7 +590,7 @@ def validate_rat_files(args: RatOptions) -> RatFiles:
         read_classification=Path(f"{prefix}.RAT.read2classification.txt") if args.read2classification else None,
         fastaid2LCA=fastaid2LCA,
         taxids_with_multiple_offspring=taxids_with_multiple_offspring,
-        normalize_interlaced_names=normalize_interlaced_names,
+        normalize_interlaced_names=reformat_interlaced_names,
     )
     output_files += [files.contig_abundance, files.complete_abundance]
     if files.bin_abundance is not None: output_files.append(files.bin_abundance)

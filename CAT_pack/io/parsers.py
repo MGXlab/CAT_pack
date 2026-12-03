@@ -133,7 +133,7 @@ class FastqParser:
     def __init__(self, path: Path, interlaced: bool = False) -> None:
         self.path = path
         self.interlaced = interlaced
-        self.normalize_for_bwa = False
+        self.reformat_for_bwa = False
 
     def __iter__(self) -> Iterator[FastqRecord]:
         if self.interlaced:
@@ -207,7 +207,7 @@ class FastqParser:
             forward.endswith("_1") and reverse.endswith("_2")
             and forward[:-2] and forward[:-2] == reverse[:-2]
         ):
-            self.normalize_for_bwa = True
+            self.reformat_for_bwa = True
             return forward[:-2]
         return None
 
