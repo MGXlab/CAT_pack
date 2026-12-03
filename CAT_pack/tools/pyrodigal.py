@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 
 from _io import StringIO
 from ..config.settings import BatFiles
-from ..io.parsers import FastaParser
+from ..io.parsers import FastaParser, optionally_compressed_handle
 from ..utils.errors import InputError
 from ..utils.logging import Status
 from ..utils.memory import get_memory_budget
@@ -77,7 +77,10 @@ def run_pyrodigal(settings, files, report):
         proteins_gff = Path(tmpdir) / files.proteins_gff.name
 
         with multiprocessing.Pool(processes=budget.workers) as pool:
-            with open(proteins_fasta, "w") as outf1, open(proteins_gff, "w") as outf2:
+            with (
+                optionally_compressed_handle(proteins_fasta, "w") as outf1,
+                optionally_compressed_handle(proteins_gff, "w") as outf2,
+            ):
                 # setup own headers :)
                 # https://github.com/the-sequence-ontology/specifications/blob/master/gff3.md
                 outf2.write("##gff-version 3\n") # Version must be added following specifications
