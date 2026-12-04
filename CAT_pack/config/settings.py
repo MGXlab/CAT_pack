@@ -7,7 +7,13 @@ settings.py will not import any validation methods or functions
 """
 from dataclasses import dataclass, field
 from decimal import Decimal
+from enum import Enum
 from pathlib import Path
+
+from CAT_pack.config.options import Mapper, ReadType
+from CAT_pack.tools.mapper import (
+    BwaMem2Settings, BwaMemSettings, MapperSettings, MinibwaSettings, Minimap2Settings,
+)
 
 
 @dataclass(frozen=True)
@@ -223,15 +229,32 @@ class RatFiles:
 class RatSettings(ExecutionSettings, ClassificationSettings):
     files: RatFiles
     log_file: Path
-    bwa: Path | str | None
     samtools: Path | str
     mapping_quality: int
-    mapper: str = "bwa"
+    mapper: Mapper
+    read_type: ReadType
     interlaced: bool = False
     sort_memory_mib: int | None = None
     cat: CatSettings | None = None
     bat: BatSettings | None = None
-    aligner: DiamondSettings | MMseqsSettings  | None = None
+    aligner: DiamondSettings | MMseqsSettings | None = None
+    mapping: MapperSettings | None = None
+
+
+class ReadMapper(Enum):
+    bwa = BwaMemSettings
+    bwa_mem2 = BwaMem2Settings
+    minimap2 = Minimap2Settings
+    minibwa = MinibwaSettings
+
+    @property
+    def supports_long_reads(self) -> bool:
+        return bool(self.value.long_preset)
+
+    def build(
+        self, executable: str, reference: Path, threads: int, interlaced: bool, read_type: str,
+    ) -> MapperSettings:
+        return self.value(executable, reference, threads, interlaced, read_type=str(read_type))
 
 
 # Database preparation settings and outputs.

@@ -30,7 +30,7 @@ from .prepare import (
 from .reads import process_bam_file, load_classifications, extract_unclassified_sequences, run_rat_alignment, \
     write_unmapped2classification, calculate_abundances, classify_reads, write_reports
 from .tools.aligner import run_aligner
-from .tools.mapper import run_bwa_mem
+from .tools.mapper import run_mapper
 from .tools.pyrodigal import run_protein_prediction
 from .utils.check import check_output_prefix, check_outputs
 from .utils.errors import CatError
@@ -105,7 +105,7 @@ def build_plan(args: CatOptions | BatOptions | RatOptions | PrepareOptions | Dow
 
         return [
             Step("Input validation"),
-            Step("Read mapping", supplied=bool(args.bam_file), runner=run_bwa_mem),
+            Step("Read mapping", supplied=bool(args.bam_file), runner=run_mapper),
             *(annotation_steps(make_cat_options(args), "cat", "Contigs",
                                args.contigs2classification is not None) if "c" in mode else []),
             *(annotation_steps(make_bat_options(args), "bat", "Bins",

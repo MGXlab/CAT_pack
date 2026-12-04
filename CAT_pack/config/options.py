@@ -4,9 +4,10 @@ and within cli.py classname.value can be called to set the default value correct
 for the argument parser. So that you only have to change the defaults here.
 And can easily build or extend classes.
 """
+from ast import Str
 from dataclasses import dataclass, field
 from decimal import Decimal
-from enum import Enum
+from enum import Enum, StrEnum
 from pathlib import Path
 from typing import Literal
 
@@ -105,6 +106,19 @@ class RatMode(str, Enum):
     C = "c"
     M = "m"
 
+
+class ReadType(StrEnum):
+    short = "short"
+    long = "long"
+
+
+class Mapper(StrEnum):
+    bwa = "bwa"
+    bwa_mem2 = "bwa-mem2"
+    minimap2 = "minimap2"
+    minibwa = "minibwa"
+
+
 @dataclass(frozen=True, kw_only=True)
 class RatOptions(AnnotationOptions):
     contigs_fasta: Path
@@ -121,7 +135,8 @@ class RatOptions(AnnotationOptions):
     read2classification: bool = False
     unmapped2classification: Path | None = None
     mapping_quality: int = 2
-    mapper: Literal["bwa", "bwa-mem2"] = "bwa"
+    mapper: Mapper = Mapper.bwa
+    read_type: ReadType = ReadType.short
     path_to_bwa: Path | str | None = None
     path_to_samtools: Path | str = 'samtools'
     sort_memory_mib: int | None = None

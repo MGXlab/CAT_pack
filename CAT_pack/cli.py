@@ -23,7 +23,7 @@ from .cli_options import (
     DiamondPathOption, diamond_options, execution_options, mmseqs_options, memory_options, with_option_groups,
 )
 from .config.options import BatOptions, CatOptions, ExecutionOptions, DiamondOptions, MMseqsOptions, PrepareOptions, \
-    MemoryOptions, DownloadOptions, RatMode, RatOptions, AddNamesOptions, SummariseOptions
+    MemoryOptions, DownloadOptions, RatMode, RatOptions, AddNamesOptions, SummariseOptions, ReadType, Mapper
 from .config.validation import get_file_names, make_prefix
 from .pipeline import build_plan, run_download, run
 from .progress import ProgressTracker
@@ -153,6 +153,8 @@ def show_dependencies(value: bool) -> None:
         ("SAMtools", "samtools", "Read mapping files in RAT"),
         ("BWA", "bwa", "Read mapping in RAT (default)"),
         ("BWA-MEM2", "bwa-mem2", "Alternative read mapper for RAT"),
+        ("minimap2", "minimap2", "Long- and short-read mapper for RAT"),
+        ("minibwa", "minibwa", "Long- and short-read mapper for RAT"),
     ):
         path = shutil.which(command)
         status = Text(path) if path else Text("Not found", style="yellow")
@@ -777,7 +779,7 @@ def rat(contigs_fasta: Annotated[
         unmapped2classification: Annotated[
             Path, Option("--u2c", help="Path to unmapped2classification file.", metavar="<FILE[.gz|.bz2]>")] = RatOptions.unmapped2classification,
         mapping_quality: Annotated[
-            int, Option("--mapping_quality", min=0, max=255, help="Minimum mapping quality phred score")] = RatOptions.mapping_quality,
+            int, Option("--mapping_quality", min=0, max=255, help="Minimum mapping quality phred score", rich_help_panel="Mapper")] = RatOptions.mapping_quality,
         proteins: Annotated[Path | None, Option("--proteins_fasta", "-p", help="Reuse predicted contig proteins for CAT/BAT.")] = RatOptions.proteins,
         alignment: Annotated[Path | None, Option("--alignment_table", "-a", help="Reuse CAT/BAT protein alignments; also supply --proteins_fasta.")] = RatOptions.alignment,
         bit_score_column: Annotated[
@@ -793,13 +795,16 @@ def rat(contigs_fasta: Annotated[
         no_stars: Annotated[bool, Option("--no_stars")] = RatOptions.no_stars,
         log_file: Annotated[Path | None, Option("--log_file")] = RatOptions.log_file,
         aligner: Annotated[str, Option("--aligner", help="Protein aligner; direct nucleotide searches require DIAMOND.")] = RatOptions.aligner,
-        mapper: Annotated[str, Option("--mapper", help="Read mapper: bwa or bwa-mem2.",
-                                      metavar="<bwa|bwa-mem2>")] = RatOptions.mapper,
+        mapper: Annotated[Mapper, Option("--mapper", help="Read mapper.",
+                                      rich_help_panel="Mapper")] = RatOptions.mapper,
+        read_type: Annotated[ReadType, Option("--read_type",
+            help="Short or long reads for minimap2 and minibwa.",
+            rich_help_panel="Mapper")] = RatOptions.read_type,
         path_to_bwa: Annotated[
-            Path | None, Option("--path_to_bwa", help="Path to the selected bwa or bwa-mem2 binaries. Supply if RAT cannot find bwa.", metavar="<EXC>")] = RatOptions.path_to_bwa,
+            Path | None, Option("--path_to_bwa", help="Path to the mapper executable. Supply if RAT cannot find it.", metavar="<EXC>", rich_help_panel="Mapper")] = RatOptions.path_to_bwa,
         path_to_samtools: Annotated[
-            Path, Option("--path_to_samtools", help="Path to Samtools binaries. Supply if RAT cannot find Samtools.", metavar="<EXC>")] = RatOptions.path_to_samtools,
-        sort_memory_mib: Annotated[int | None, Option("--sort_memory_mib", min=1, help="SAMtools sort memory per thread in MiB")] = RatOptions.sort_memory_mib,
+            Path, Option("--path_to_samtools", help="Path to Samtools binaries. Supply if RAT cannot find Samtools.", metavar="<EXC>", rich_help_panel="Mapper")] = RatOptions.path_to_samtools,
+        sort_memory_mib: Annotated[int | None, Option("--sort_memory_mib", min=1, help="SAMtools sort memory per thread in MiB", rich_help_panel="Mapper")] = RatOptions.sort_memory_mib,
         *, execution: ExecutionOptions,
         diamond: DiamondOptions,
         mmseqs: MMseqsOptions,
@@ -835,6 +840,7 @@ def rat(contigs_fasta: Annotated[
         log_file=log_file,
         aligner=aligner,
         mapper=mapper,
+        read_type=read_type,
         path_to_bwa=path_to_bwa,
         path_to_samtools=path_to_samtools,
         sort_memory_mib=sort_memory_mib,

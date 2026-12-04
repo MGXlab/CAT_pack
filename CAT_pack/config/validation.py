@@ -7,13 +7,14 @@ from decimal import Decimal
 from pathlib import Path
 
 from .options import AlignerName, BatOptions, CatOptions, ExecutionOptions, DiamondOptions, PrepareOptions, \
-    MemoryOptions, DownloadOptions, RatOptions, AnnotationOptions, AddNamesOptions, SummariseOptions, MMseqsOptions
+    MemoryOptions, DownloadOptions, RatOptions, AnnotationOptions, AddNamesOptions, SummariseOptions, MMseqsOptions, \
+    Mapper, ReadType
 from .settings import (
     BatFiles, BatSettings, CatFiles, CatSettings, ClassificationSettings, DatabaseFiles, DiamondParameters,
     DiamondPrepareSettings, DiamondSettings, ExecutionSettings, MMseqsPrepareSettings, MMseqsSettings,
     PrepareOutputs, PrepareSettings, TaxonomyFiles, MemorySettings,
     DownloadFile, DownloadOutputs, DownloadSettings, NRUrls, GTDBUrls, GTDBDownloadOutputs, RatFiles, RatSettings,
-    AddNamesSettings, AddNamesFiles, ParserSettings, SummariseSettings, SummariseFiles,
+    AddNamesSettings, AddNamesFiles, ParserSettings, SummariseSettings, SummariseFiles, ReadMapper,
 )
 from ..io.parsers import BinParser, FastqParser
 from ..utils.check import (
@@ -556,6 +557,10 @@ def validate_rat_files(args: RatOptions) -> RatFiles:
             ))
         elif not args.interlaced and len(args.read_file) > 2:
             checks.add(InputError("Too many read files", hint="supply one or two read files."))
+        checks.check(
+            validate_read_layout, args.mapper, args.read_type, len(args.read_file),
+            args.interlaced, has_bam=bool(args.bam_file),
+        )
 
         for read_file in args.read_file:
             path = checks.check(check_file_not_empty, read_file, "Read file")
@@ -640,10 +645,44 @@ def make_bat_options(args: RatOptions) -> BatOptions:
                       **shared)
 
 
+def validate_mapper(mapper: str, read_type: str, *, mapping: bool) -> tuple[Mapper, ReadType]:
+    try:
+        mapper = Mapper(mapper.lower())
+    except ValueError:
+        raise InputError("Mapper must be bwa, bwa-mem2, minimap2, or minibwa.") from None
+    try:
+        read_type = ReadType(read_type.lower())
+    except ValueError:
+        raise InputError("Read type must be short or long.") from None
+    if mapping and read_type is ReadType.long and not ReadMapper[mapper.name].supports_long_reads:
+        raise InputError(
+            "Long reads require minimap2 or minibwa.",
+            hint="Use --mapper minimap2 or --mapper minibwa.",
+        )
+    return mapper, read_type
+
+
+def validate_read_layout(
+    mapper: str, read_type: str, n_reads: int, interlaced: bool, *, has_bam: bool,
+) -> None:
+    if has_bam or n_reads == 0 or read_type.lower() != ReadType.long:
+        return
+    try:
+        selected = ReadMapper[Mapper(mapper.lower()).name]
+    except ValueError:
+        return
+    if selected.supports_long_reads and (interlaced or n_reads != 1):
+        raise InputError(
+            "Long-read mapping takes one --read_file.",
+            hint="Drop --interlaced and extra read files, or use --read_type short.",
+        )
+
+
 def validate_rat_args(args: RatOptions) -> RatSettings:
     checks = ValErrorCollector()
-    if args.mapper not in {"bwa", "bwa-mem2"}:
-        checks.add(InputError("Mapper must be bwa or bwa-mem2."))
+    mapping = bool(args.read_file) and not args.bam_file
+    mapper_choice = checks.check(validate_mapper, args.mapper, args.read_type, mapping=mapping)
+    mapper, read_type = mapper_choice if mapper_choice is not None else (args.mapper, args.read_type)
     aligner_name = checks.check(validate_aligner_options, args)
     files = checks.check(validate_rat_files, args)
     execution = checks.check(validate_execution, args)
@@ -652,12 +691,11 @@ def validate_rat_args(args: RatOptions) -> RatSettings:
                                    args.alignment_unmapped is not None)
     log.info(f"Validating classification arguments")
     classification = checks.check(validate_classification, args.range_, args.fraction, parser_settings)
-    bwa = None
-    if args.read_file and not args.bam_file:
-        bwa = checks.check(shutil.which, str(args.path_to_bwa or args.mapper))
-        if bwa is None:
-            checks.add(ExternalToolError("BWA-MEM2" if args.mapper == "bwa-mem2" else "BWA",
-                                         "executable not found.", hint="Supply --path_to_bwa."))
+    mapper_executable = None
+    if mapping and mapper_choice is not None:
+        mapper_executable = checks.check(shutil.which, str(args.path_to_bwa or mapper))
+        if mapper_executable is None:
+            checks.add(ExternalToolError(mapper, "executable not found.", hint="Supply --path_to_bwa."))
 
     samtools = checks.check(shutil.which, str(args.path_to_samtools))
     if samtools is None:
@@ -714,12 +752,20 @@ def validate_rat_args(args: RatOptions) -> RatSettings:
         checks.finish()
 
 
+    read_mapping = None
+    if mapper_executable is not None and files is not None and execution is not None:
+        read_mapping = ReadMapper[mapper.name].build(
+            mapper_executable, files.contigs_fasta, execution.threads, args.interlaced, read_type,
+        )
+
     return RatSettings(
         files=files, log_file=args.log_path,
-        bwa=bwa, samtools=samtools,
-        mapper=args.mapper,
+        samtools=samtools,
+        mapper=mapper,
+        read_type=read_type,
         interlaced=args.interlaced,
         sort_memory_mib=args.sort_memory_mib,
+        mapping=read_mapping,
         threads=execution.threads, quiet=execution.quiet,
         verbose=execution.verbose, debug=execution.debug,
         memory=execution.memory, cat=cat_settings, bat=bat_settings,

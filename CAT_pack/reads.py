@@ -171,7 +171,7 @@ def _iter_unmapped_read_sequences(
             raise InputError(
                 "Interlaced reads require a paired BAM for direct classification.",
                 hint="Map with --interlaced, or supply a BAM produced with "
-                     "bwa mem -p / bwa-mem2 mem -p.",
+                     "bwa mem -p, bwa-mem2 mem -p, minimap2 -ax sr, or minibwa map -x sr.",
             )
         for pair in FastqParser(settings.files.read_files[0], interlaced=True).iter_pairs():
             if pair.name in map_result.unmapped_reads["fw"]:
