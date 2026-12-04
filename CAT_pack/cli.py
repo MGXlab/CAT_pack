@@ -801,7 +801,7 @@ def rat(contigs_fasta: Annotated[
             help="Short or long reads for minimap2 and minibwa.",
             rich_help_panel="Mapper")] = RatOptions.read_type,
         path_to_bwa: Annotated[
-            Path | None, Option("--path_to_bwa", help="Path to the mapper executable. Supply if RAT cannot find it.", metavar="<EXC>", rich_help_panel="Mapper")] = RatOptions.path_to_bwa,
+            Path | None, Option("--path_to_bwa", "--path_to_mapper", help="Path to the mapper executable. Supply if RAT cannot find it.", metavar="<EXC>", rich_help_panel="Mapper")] = RatOptions.path_to_bwa,
         path_to_samtools: Annotated[
             Path, Option("--path_to_samtools", help="Path to Samtools binaries. Supply if RAT cannot find Samtools.", metavar="<EXC>", rich_help_panel="Mapper")] = RatOptions.path_to_samtools,
         sort_memory_mib: Annotated[int | None, Option("--sort_memory_mib", min=1, help="SAMtools sort memory per thread in MiB", rich_help_panel="Mapper")] = RatOptions.sort_memory_mib,
