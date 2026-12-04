@@ -569,7 +569,8 @@ def validate_rat_files(args: RatOptions) -> RatFiles:
             read_files.append(path)
             if path is not None:
                 read_length_check(path, args.read_type)
-            if args.interlaced and len(args.read_file) == 1 and path is not None:
+            long_reads = str(args.read_type).lower() == "long" and not args.bam_file
+            if args.interlaced and len(args.read_file) == 1 and path is not None and not long_reads:
                 log.warning("Starting interleaved read file validation, this may take a while...")
                 parser = FastqParser(path, interlaced=True)
                 checks.check(parser.validate)
@@ -694,10 +695,17 @@ def validate_read_layout(
         selected = ReadMapper[Mapper(mapper.lower()).name]
     except ValueError:
         return
-    if selected.supports_long_reads and (interlaced or n_reads != 1):
+    if not selected.supports_long_reads:
+        return
+    if interlaced:
+        raise InputError(
+            "Long-read mapping can't be combined with --interlaced.",
+            hint="Remove --interlaced, or use --read_type short.",
+        )
+    if n_reads != 1:
         raise InputError(
             "Long-read mapping takes one --read_file.",
-            hint="Drop --interlaced and extra read files, or use --read_type short.",
+            hint="Supply one read file, or use --read_type short.",
         )
 
 
