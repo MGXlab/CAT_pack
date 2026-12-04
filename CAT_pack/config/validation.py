@@ -1,9 +1,11 @@
 import logging
 import shutil
 import sys
+from collections import deque
 from dataclasses import replace, fields
 from datetime import datetime
 from decimal import Decimal
+from itertools import islice
 from pathlib import Path
 
 from .options import AlignerName, BatOptions, CatOptions, ExecutionOptions, DiamondOptions, PrepareOptions, \
@@ -16,7 +18,7 @@ from .settings import (
     DownloadFile, DownloadOutputs, DownloadSettings, NRUrls, GTDBUrls, GTDBDownloadOutputs, RatFiles, RatSettings,
     AddNamesSettings, AddNamesFiles, ParserSettings, SummariseSettings, SummariseFiles, ReadMapper,
 )
-from ..io.parsers import BinParser, FastqParser
+from ..io.parsers import BinParser, FastqParser, optionally_compressed_handle
 from ..utils.check import (
     check_db_file, check_diamond, check_fasta_file, check_folder, check_integer, check_number,
     check_output_prefix, check_outputs, check_pyrodigal, check_file_not_empty, check_file,
@@ -565,6 +567,8 @@ def validate_rat_files(args: RatOptions) -> RatFiles:
         for read_file in args.read_file:
             path = checks.check(check_file_not_empty, read_file, "Read file")
             read_files.append(path)
+            if path is not None:
+                read_length_check(path, args.read_type)
             if args.interlaced and len(args.read_file) == 1 and path is not None:
                 log.warning("Starting interleaved read file validation, this may take a while...")
                 parser = FastqParser(path, interlaced=True)
@@ -660,6 +664,25 @@ def validate_mapper(mapper: str, read_type: str, *, mapping: bool) -> tuple[Mapp
             hint="Use --mapper minimap2 or --mapper minibwa.",
         )
     return mapper, read_type
+
+
+def read_length_check(path: Path, read_type_supplied: str) -> None:
+    def lengths(lines: list[str]) -> list[int]:
+        return [len(lines[i].rstrip()) for i in range(1, len(lines), 4) if lines[i - 1].startswith("@")]
+
+    with optionally_compressed_handle(path) as handle:
+        head = list(islice(handle, 100))
+        tail = list(deque(handle, maxlen=100))
+    found = lengths(head) + lengths(tail)
+    if not found:
+        return
+    long = any(length >= 1000 for length in found)
+    short = any(length < 1000 for length in found)
+    read_type = "short and long" if long and short else "long" if long else "short"
+    if read_type in {"short", "long"} and read_type != read_type_supplied:
+        log.warning("Detected %s reads in %s. We suggest using --read_type %s.", read_type, path.name, read_type)
+        return
+    log.warning("Detected %s reads in %s.", read_type, path.name)
 
 
 def validate_read_layout(
