@@ -159,6 +159,16 @@ class CliTests(unittest.TestCase):
         self.assertEqual(result.exit_code, 0, result.output)
         self.assertIn("Run Bin Annotation Tool (BAT).", result.output)
 
+    def test_rat_help_lists_minimap2_and_read_type(self):
+        result = self.runner.invoke(app, ["rat", "--help"])
+
+        self.assertEqual(result.exit_code, 0, result.output)
+        help_text = Text.from_ansi(result.output).plain
+        self.assertIn("--mapper", help_text)
+        self.assertIn("minimap2", help_text)
+        self.assertIn("minibwa", help_text)
+        self.assertIn("--read_type", help_text)
+
     def test_bat_requires_inputs(self):
         result = self.runner.invoke(app, ["bat"])
 
