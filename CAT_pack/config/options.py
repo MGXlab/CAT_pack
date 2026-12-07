@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Literal
 
 AlignerName = Literal["diamond", "mmseqs2"]
+PredictorName = Literal["pyrodigal", "pyrodigal-gv"]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -72,6 +73,7 @@ class AnnotationOptions(ExecutionOptions):
     diamond: DiamondOptions = field(default_factory=DiamondOptions)
     mmseqs: MMseqsOptions = field(default_factory=MMseqsOptions)
     aligner: AlignerName = "diamond"
+    predictor: PredictorName = "pyrodigal"
     top: int = 11
     tmpdir: Path | None = None
     compress: bool = False

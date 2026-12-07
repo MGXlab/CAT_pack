@@ -19,7 +19,7 @@ from .settings import (
 from ..io.parsers import BinParser, FastqParser
 from ..utils.check import (
     check_db_file, check_diamond, check_fasta_file, check_folder, check_integer, check_number,
-    check_output_prefix, check_outputs, check_pyrodigal, check_file_not_empty, check_file,
+    check_output_prefix, check_outputs, check_pyrodigal, check_pyrodigal_gv, check_file_not_empty, check_file,
     check_mmseqs_gpu_database,
 )
 from ..utils.errors import ExternalToolError, InputError, ValErrorCollector
@@ -347,6 +347,10 @@ def validate_cat_files(args: CatOptions | BatOptions, aligner: AlignerName | Non
         proteins = checks.check(check_fasta_file, args.proteins, "Protein file")
     elif args.alignment is None:
         checks.check(check_pyrodigal)
+        if args.predictor == "pyrodigal-gv":
+            checks.check(check_pyrodigal_gv)
+        elif args.predictor != "pyrodigal":
+            checks.add(InputError("Predictor must be pyrodigal or pyrodigal-gv."))
 
     if reuse is None and args.alignment is not None:
         alignment = checks.check(check_file_not_empty, args.alignment, "Alignment file")

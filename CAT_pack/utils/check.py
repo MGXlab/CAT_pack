@@ -112,6 +112,17 @@ def check_pyrodigal():
         )
 
 
+def check_pyrodigal_gv():
+    try:
+        importlib.import_module("pyrodigal_gv")
+    except ImportError:
+        raise ExternalToolError(
+            "pyrodigal-gv",
+            "Package was not found",
+            hint="pip install pyrodigal-gv",
+        )
+
+
 def check_diamond(path: Path | None = None) -> Path:
     command = str(path.resolve()) if path is not None else "diamond"
     found = shutil.which(command)

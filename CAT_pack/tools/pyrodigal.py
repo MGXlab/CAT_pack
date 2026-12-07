@@ -13,9 +13,9 @@ from ..utils.memory import get_memory_budget
 log = logging.getLogger("CAT_pack")
 
 def run_protein_prediction(settings, report, predictor):
-    if predictor == "pyrodigal":
-        return run_pyrodigal(settings, settings.files, report)
-    return None
+    if predictor in {"pyrodigal", "pyrodigal-gv"}:
+        return run_pyrodigal(settings, settings.files, report, predictor)
+    raise InputError("Predictor must be pyrodigal or pyrodigal-gv.")
 
 
 def read_contig_batch(input_paths, max_memory_bytes):
@@ -44,25 +44,30 @@ def read_contig_batch(input_paths, max_memory_bytes):
         yield contig_names, sequences
 
 
-def find_genes(sequence):
-    import pyrodigal
-    gene_finder = pyrodigal.GeneFinder(meta=True)
+def find_genes(sequence, predictor="pyrodigal"):
+    if predictor == "pyrodigal-gv":
+        import pyrodigal_gv
+        gene_finder = pyrodigal_gv.ViralGeneFinder(meta=True)
+    else:
+        import pyrodigal
+        gene_finder = pyrodigal.GeneFinder(meta=True)
     return gene_finder.find_genes(sequence)
 
 
 def predict_contig(item):
-    header, sequence = item
-    prediction = find_genes(sequence)
+    header, sequence, predictor = item
+    prediction = find_genes(sequence, predictor)
     proteins, gff = StringIO(), StringIO()
     prediction.write_translations(proteins, sequence_id=header)
     prediction.write_gff(gff, sequence_id=header, header=False)
     return proteins.getvalue(), gff.getvalue()
 
 
-def run_pyrodigal(settings, files, report):
+def run_pyrodigal(settings, files, report, predictor="pyrodigal"):
     """Predict proteins from the CAT contigs or the BAT bin files."""
 
-    log.info(f"Running Pyrodigal for ORF prediction. Files {files.proteins_fasta}"
+    label = "Pyrodigal-gv" if predictor == "pyrodigal-gv" else "Pyrodigal"
+    log.info(f"Running {label} for ORF prediction. Files {files.proteins_fasta}"
         f" and {files.proteins_gff} will be generated.")
 
     # TODO: find a nicer solution for this
@@ -81,10 +86,11 @@ def run_pyrodigal(settings, files, report):
                 # setup own headers :)
                 # https://github.com/the-sequence-ontology/specifications/blob/master/gff3.md
                 outf2.write("##gff-version 3\n") # Version must be added following specifications
-                outf2.write("# CAT_pack protein prediction; predictor=pyrodigal\n")
+                outf2.write(f"# CAT_pack protein prediction; predictor={predictor}\n")
                 for contig_names, sequences in read_contig_batch(input_paths, budget.batch_bytes):
 
-                    predictions = pool.map(predict_contig, zip(contig_names, sequences), chunksize=1)
+                    items = zip(contig_names, sequences, (predictor,) * len(contig_names))
+                    predictions = pool.map(predict_contig, items, chunksize=1)
                     for protein_text, gff_text in predictions:
                         outf1.write(protein_text)
                         outf2.write(gff_text)

@@ -476,6 +476,11 @@ def cat(
             Option("--aligner", help="Protein aligner",
                    metavar="<diamond|mmseqs2>", case_sensitive=False)
         ] = CatOptions.aligner,
+        predictor: Annotated[
+            str,
+            Option("--predictor", help="Gene finder.",
+                   metavar="<pyrodigal|pyrodigal-gv>"),
+        ] = CatOptions.predictor,
         *, execution: ExecutionOptions,
         diamond: DiamondOptions,
         mmseqs: MMseqsOptions,
@@ -496,6 +501,7 @@ def cat(
         output_prefix=output_prefix,
         no_stars=no_stars,
         aligner=aligner,
+        predictor=predictor,
         diamond=diamond,
         mmseqs=mmseqs,
         memory=memory,
@@ -596,6 +602,11 @@ def bat(
             Option("--aligner", help="Protein aligner",
                    metavar="<diamond|mmseqs2>", case_sensitive=False)
         ] = BatOptions.aligner,
+        predictor: Annotated[
+            str,
+            Option("--predictor", help="Gene finder.",
+                   metavar="<pyrodigal|pyrodigal-gv>"),
+        ] = BatOptions.predictor,
         rank_extension: Annotated[bool, Option(
             "--rank_extension", help="Extend bin lineages assigned by BAT using independent contig support evidence."
         )] = BatOptions.rank_extension,
@@ -631,6 +642,7 @@ def bat(
         log_file=log_file,
         output_prefix=output_prefix,
         aligner=aligner,
+        predictor=predictor,
         bit_score_column=bit_score_column,
         diamond=diamond,
         mmseqs=mmseqs,
@@ -809,6 +821,11 @@ def rat(contigs_fasta: Annotated[
         no_stars: Annotated[bool, Option("--no_stars")] = RatOptions.no_stars,
         log_file: Annotated[Path | None, Option("--log_file")] = RatOptions.log_file,
         aligner: Annotated[str, Option("--aligner", help="Protein aligner; direct nucleotide searches require DIAMOND.")] = RatOptions.aligner,
+        predictor: Annotated[
+            str,
+            Option("--predictor", help="Gene finder.",
+                   metavar="<pyrodigal|pyrodigal-gv>"),
+        ] = RatOptions.predictor,
         mapper: Annotated[str, Option("--mapper", help="Read mapper: bwa or bwa-mem2.",
                                       metavar="<bwa|bwa-mem2>")] = RatOptions.mapper,
         path_to_bwa: Annotated[
@@ -866,6 +883,7 @@ def rat(contigs_fasta: Annotated[
         no_stars=no_stars,
         log_file=log_file,
         aligner=aligner,
+        predictor=predictor,
         mapper=mapper,
         path_to_bwa=path_to_bwa,
         path_to_samtools=path_to_samtools,

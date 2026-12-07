@@ -86,7 +86,7 @@ def build_plan(args: CatOptions | BatOptions | RatOptions | PrepareOptions | Dow
                 supplied=args.proteins is not None,
                 citation="Please cite Pyrodigal and Prodigal when using CAT or BAT in your publication.",
                 runner=lambda settings, report: run_protein_prediction(
-                    settings, report, "pyrodigal"
+                    settings, report, args.predictor
                 ),
             ),
             Step(
