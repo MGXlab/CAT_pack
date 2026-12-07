@@ -223,6 +223,7 @@ class RatFiles:
     mapping_bam: Path | None = None
     fastaid2LCA: Path | None = None
     taxids_with_multiple_offspring: Path | None = None
+    normalize_interlaced_names: bool = False
     outputs: tuple[Path, ...] = ()
 
 
@@ -234,6 +235,7 @@ class RatSettings(ExecutionSettings, ClassificationSettings):
     samtools: Path | str
     mapping_quality: int
     mapper: str = "bwa"
+    interlaced: bool = False
     sort_memory_mib: int | None = None
     cat: CatSettings | None = None
     bat: BatSettings | None = None

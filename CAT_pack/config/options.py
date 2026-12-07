@@ -121,6 +121,7 @@ class RatOptions(AnnotationOptions):
     output_prefix: Path = Path("out.RAT")
     read_file: tuple[Path, ...] | None = None
     bam_file: tuple[Path, ...] | None = None
+    interlaced: bool = False
     alignment_unmapped: Path | None = None
     bin_fasta_or_folder: Path | None = None
     bin_suffix: str = ".fna"
