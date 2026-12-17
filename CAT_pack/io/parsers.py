@@ -122,28 +122,118 @@ class FastqRecord:
     quality: str
 
 
+@dataclass(frozen=True, slots=True)
+class FastqPair:
+    name: str
+    forward: FastqRecord
+    reverse: FastqRecord
+
+
 class FastqParser:
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, interlaced: bool = False) -> None:
         self.path = path
+        self.interlaced = interlaced
+        self.reformat_for_bwa = False
 
     def __iter__(self) -> Iterator[FastqRecord]:
-        seen: set[str] = set()
-        with optionally_compressed_handle(self.path, "r") as file:
-            for header in file:
-                if not header.startswith("@"):
-                    raise InputError(f"FASTQ header must start with a '@'. Got {header}",
-                                     path=self.path, hint="Check the fastq file")
-                name = header[1:].rstrip().split(maxsplit=1)[0]
-                if name in seen:
-                    raise InputError(f"Duplicate FASTQ header: {name}.", path=self.path,
-                                     hint="Remove any duplicate FASTQ headers from the supplied file")
-                seen.add(name)
+        if self.interlaced:
+            for pair in self.iter_pairs():
+                yield pair.forward
+                yield pair.reverse
+            return
 
-                sequence = next(file).rstrip()
-                next(file)  # Skip the + line.
-                quality = next(file).rstrip()
-                if not quality: raise ValueError("Incomplete fastq record at end of file.")
-                yield FastqRecord(name, sequence, quality)
+        seen: set[str] = set()
+        for record in self._iter_records():
+            if record.name in seen:
+                raise InputError(
+                    f"Duplicate FASTQ header: {record.name}.",
+                    path=self.path,
+                    hint="Remove any duplicate FASTQ headers from the supplied file",
+                )
+            seen.add(record.name)
+            yield record
+
+    def iter_pairs(self) -> Iterator[FastqPair]:
+        seen: set[str] = set()
+        records = self._iter_records()
+        for forward in records:
+            reverse = next(records)
+            yield self._make_pair(forward, reverse, seen)
+
+    def iter_bwa_fastq(self) -> Iterator[bytes]:
+        for pair in self.iter_pairs():
+            for record in (pair.forward, pair.reverse):
+                yield (
+                    f"@{pair.name}\n{record.sequence}\n+\n{record.quality}\n"
+                ).encode()
+
+    def validate(self) -> Path:
+        count = 0
+        stream = self.iter_pairs() if self.interlaced else self
+        for _ in stream:
+            count += 1
+        if self.interlaced and not count:
+            raise InputError("Interlaced FASTQ contains no read pairs.", path=self.path)
+        return self.path
+
+    def _iter_records(self) -> Iterator[FastqRecord]:
+        with optionally_compressed_handle(self.path, "r") as file:
+            while True:
+                record = self._read_record(file)
+                if record is None:
+                    return
+                yield record
+
+    def _make_pair(
+        self, forward: FastqRecord, reverse: FastqRecord, seen: set[str],
+    ) -> FastqPair:
+        pair_name = self._shared_pair_name(forward.name, reverse.name)
+        if pair_name in seen:
+            raise InputError(
+                f"Duplicate interlaced header: {pair_name}",
+                path=self.path
+            )
+        seen.add(pair_name)
+        return FastqPair(pair_name, forward, reverse)
+
+    def _shared_pair_name(self, forward: str, reverse: str) -> str | None:
+        forward_bwa = self._bwa_name(forward)
+        reverse_bwa = self._bwa_name(reverse)
+        if forward_bwa == reverse_bwa:
+            return forward_bwa
+        # check if fastq files end with _[1|2] because then it needs to be
+        # Normalized for bwa mem because it only supports /[1|2]
+        if (
+            forward.endswith("_1") and reverse.endswith("_2")
+            and forward[:-2] and forward[:-2] == reverse[:-2]
+        ):
+            self.reformat_for_bwa = True
+            return forward[:-2]
+        return None
+
+    @staticmethod
+    def _bwa_name(name: str) -> str:
+        """Strip '/[1|2]' from the header. The same way BWA does."""
+        if len(name) > 2 and name[-2] == "/" and name[-1].isdigit():
+            return name[:-2]
+        return name
+
+    def _read_record(self, file: TextIO) -> FastqRecord | None:
+        try:
+            header = next(file)
+        except StopIteration:
+            return None
+        if not header.startswith("@"):
+            raise InputError(
+                f"FASTQ header must start with a '@'. Got {header}",
+                path=self.path, hint="Check the fastq file",
+            )
+        name = header[1:].rstrip().split(maxsplit=1)[0]
+        sequence = next(file).rstrip()
+        next(file)  # Skip the + line.
+        quality = next(file).rstrip()
+        if not quality: raise ValueError("Incomplete fastq record at end of file.")
+        return FastqRecord(name, sequence, quality)
 
 
 @dataclass(frozen=True, slots=True)

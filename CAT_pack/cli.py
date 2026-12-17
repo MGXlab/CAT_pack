@@ -758,6 +758,8 @@ def rat(contigs_fasta: Annotated[
                                     help="""Path to (paired-end) read file. Use --read_file path/to/read_file_1 --read_file path/to/read_file_2 to supply two files for paired-end reads""", metavar="<FILE[.gz|.bz2]>")] = RatOptions.read_file,
         bam_file: Annotated[list[Path],
         Option("--bam_file", help="Path to sorted BAM or SAM mapping file. Repeat for separate mate files.", metavar="<FILE>")] = RatOptions.bam_file,
+        interlaced: Annotated[bool, Option("--interlaced",
+            help="Treat a single --read_file as interleaved paired-end FASTQ")] = RatOptions.interlaced,
         alignment_unmapped: Annotated[Path,
             Option("--alignment_unmapped",
                    help="Path to alignment file of reads and contigs "
@@ -812,6 +814,7 @@ def rat(contigs_fasta: Annotated[
         output_prefix=output_prefix,
         read_file=tuple(read_file) if read_file else None,
         bam_file=tuple(bam_file) if bam_file else None,
+        interlaced=interlaced,
         alignment_unmapped=alignment_unmapped,
         bin_fasta_or_folder=bin_fasta_or_folder,
         bin_suffix=bin_suffix,

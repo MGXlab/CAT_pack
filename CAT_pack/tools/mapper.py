@@ -1,11 +1,30 @@
 import logging
 import subprocess
 import tempfile
+import threading
 from pathlib import Path
 
 from CAT_pack.config.settings import RatSettings
+from CAT_pack.io.parsers import FastqParser
 from CAT_pack.tools.tool_runner import run_tool, tool_output
 from CAT_pack.utils.errors import ExternalToolError
+
+
+def _feed_interlaced_fastq(process: subprocess.Popen, path: Path, errors: list[BaseException]) -> None:
+    """Give BWA pairs with headers ending in _1/_2 """
+    try:
+        for chunk in FastqParser(path, interlaced=True).iter_bwa_fastq():
+            process.stdin.write(chunk)
+    except BrokenPipeError:
+        pass
+    except Exception as error:
+        errors.append(error)
+    finally:
+        if process.stdin is not None and not process.stdin.closed:
+            try:
+                process.stdin.close()
+            except BrokenPipeError:
+                pass
 
 
 def check_index(contigs_fasta: Path, mapper: str = "bwa") -> bool:
@@ -47,21 +66,38 @@ def run_bwa_mem(settings: RatSettings, report)-> None:
         tmp_bam_file = tmp / "sorted.bam"
         bwa_process = None
         samtools_process = None
+        feeder = None
+        feed_errors: list[BaseException] = []
         try:
             log.info("Running %s...", tool)
 
+            # _1/_2 names are paired here and rewritten to the shared stem.
+            # BWA -p only pairs identical names and a trailing /digit.
+            rewrite_names = settings.interlaced and files.normalize_interlaced_names
+            read_arguments = (
+                ["-"] if rewrite_names
+                else [str(path) for path in files.read_files[:1 if settings.interlaced else None]]
+            )
             bwa_command = [
                 str(settings.bwa), "mem",
-                "-t", str(max(1, settings.threads // 2)),
+                *(["-p"] if settings.interlaced else []),
+                "-t", str(max(1, settings.threads)),
                 str(files.contigs_fasta),
-                str(files.read_files[0])
+                *read_arguments,
             ]
 
-            if len(files.read_files) == 2:
-                bwa_command.append(str(files.read_files[1]))
-
-            bwa_process = subprocess.Popen(bwa_command, stdout=subprocess.PIPE,
-                                           stderr=bwa_output)
+            bwa_process = subprocess.Popen(
+                bwa_command,
+                stdin=subprocess.PIPE if rewrite_names else None,
+                stdout=subprocess.PIPE,
+                stderr=bwa_output,
+            )
+            if rewrite_names:
+                feeder = threading.Thread(
+                    target=_feed_interlaced_fastq,
+                    args=(bwa_process, files.read_files[0], feed_errors),
+                )
+                feeder.start()
 
 
             try:
@@ -83,8 +119,12 @@ def run_bwa_mem(settings: RatSettings, report)-> None:
                 bwa_process.stdout.close()
 
             samtool_status = samtools_process.wait()
+            if feeder is not None:
+                feeder.join()
             bwa_status = bwa_process.wait()
 
+            if feed_errors:
+                raise feed_errors[0]
             if bwa_status != 0:
                 raise ExternalToolError(tool, f"Mapping failed with exit code {bwa_status}.")
             if samtool_status != 0:
@@ -100,6 +140,13 @@ def run_bwa_mem(settings: RatSettings, report)-> None:
             for process in (samtools_process, bwa_process):
                 if process is not None and process.poll() is None:
                     process.kill()
+            if bwa_process is not None and bwa_process.stdin is not None and not bwa_process.stdin.closed:
+                try:
+                    bwa_process.stdin.close()
+                except OSError:
+                    pass
+            if feeder is not None:
+                feeder.join()
 
             for process in (samtools_process, bwa_process):
                 if process is not None:

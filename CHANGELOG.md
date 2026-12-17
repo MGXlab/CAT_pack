@@ -1,9 +1,12 @@
 # Changelog
 
+## 7.0.1 [beta20261201]
+Minor addition. RAT can now handle interlaced/interleaved fastq files using --interlaced
+
 ## 7.0.0 [beta20261109]
 * CAT, BAT, and RAT have been rewritten with an object-oriented approach.
 * CAT pack can now be installed as a Python package with `pip install cat-pack`. Python 3.11 or newer is required.
-* New CL: run `CAT_pack cat`, `CAT_pack bat`, or `CAT_pack rat`, with progress bars for individual steps.
+* New CLI: run `CAT_pack cat`, `CAT_pack bat`, or `CAT_pack rat`, with progress bars for individual steps.
 * Configurable memory budgets for batched gene prediction through `--low_memory`, and `--available_memory`.
 * MMseqs2 support added for RAT and GPU support on Linux with `--gpu`.
 * Compact three-column alignment output is now the default. Use `--blast6_out` for the default BLAST6 output or `--bit_score_column` when importing custom alignment table layouts.

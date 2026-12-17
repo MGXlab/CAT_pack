@@ -162,6 +162,34 @@ def make_contig_dict(map_result: MappingResult, settings: RatSettings, contig2bi
     map_result.max_primary = max_primary
 
 
+def _iter_unmapped_read_sequences(
+    settings: RatSettings, map_result: MappingResult,
+) -> Iterator[tuple[str, int, str]]:
+    """Yield (read_id, mate_number, sequence) for unmapped mates."""
+    if settings.interlaced:
+        if not map_result.paired:
+            raise InputError(
+                "Interlaced reads require a paired BAM for direct classification.",
+                hint="Map with --interlaced, or supply a BAM produced with "
+                     "bwa mem -p / bwa-mem2 mem -p.",
+            )
+        for pair in FastqParser(settings.files.read_files[0], interlaced=True).iter_pairs():
+            if pair.name in map_result.unmapped_reads["fw"]:
+                yield pair.name, 1, pair.forward.sequence
+            if pair.name in map_result.unmapped_reads["rev"]:
+                yield pair.name, 2, pair.reverse.sequence
+        return
+
+    for index, path in enumerate(settings.files.read_files, start=1):
+        unmapped_reads = map_result.unmapped_reads["fw" if index == 1 else "rev"]
+        for record in FastqParser(path):
+            seq_id = record.name
+            if seq_id not in unmapped_reads and seq_id.endswith(("/1", "/2", "_1", "_2")):
+                seq_id = seq_id[:-2]
+            if seq_id in unmapped_reads:
+                yield seq_id, index, record.sequence
+
+
 def make_unclassified_seq_fasta(settings: RatSettings, map_result: MappingResult,
                                 unclassified_contigs: list[str]) -> None:
     unclassified_seq_ids = set(unclassified_contigs)
@@ -171,18 +199,8 @@ def make_unclassified_seq_fasta(settings: RatSettings, map_result: MappingResult
             if record.name in unclassified_seq_ids:
                 outf.write(f">{record.name}\n{record.sequence}\n")
 
-        for index, seq_fasta in enumerate(settings.files.read_files, start=1):
-            direction = "fw" if index == 1 else "rev"
-            unmapped_reads = map_result.unmapped_reads[direction]
-
-            for record in FastqParser(seq_fasta):
-                seq_id = record.name
-
-                if seq_id not in unmapped_reads and seq_id.endswith(("/1", "/2", "_1", "_2")):
-                    seq_id = seq_id[:-2]
-
-                if seq_id in unmapped_reads:
-                    outf.write(f">{seq_id}_{index}\n{record.sequence}\n")
+        for seq_id, mate, sequence in _iter_unmapped_read_sequences(settings, map_result):
+            outf.write(f">{seq_id}_{mate}\n{sequence}\n")
 
 
 def get_unclassified_contigs(contig2bin, c2c, b2c) -> list[str]:
