@@ -4,7 +4,6 @@ and within cli.py classname.value can be called to set the default value correct
 for the argument parser. So that you only have to change the defaults here.
 And can easily build or extend classes.
 """
-from ast import Str
 from dataclasses import dataclass, field
 from decimal import Decimal
 from enum import Enum, StrEnum
