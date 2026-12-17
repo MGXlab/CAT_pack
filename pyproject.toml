@@ -18,8 +18,9 @@ dependencies = [
     "rich",
     "pyrodigal",
     "numpy",
-    "polars==2.0.0",
-    "psutil"
+    "polars-u64-idx",
+    "psutil",
+    "rapidgzip"
 ]
 readme = "README.md"
 license = "MIT"
