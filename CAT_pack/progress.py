@@ -5,10 +5,30 @@ from pathlib import Path
 from rich import filesize
 from rich.console import Console
 from rich.progress import BarColumn, Progress, ProgressColumn, Task, TextColumn, TimeElapsedColumn
+from rich.progress_bar import ProgressBar
 from rich.text import Text
 
 from .pipeline import Step
 from .utils.logging import Status
+
+SKIPPED_STYLE = "dim white"
+
+
+class StatusBarColumn(BarColumn):
+    def render(self, task: Task) -> ProgressBar:
+        if task.fields.get("state") is Status.SKIPPED:
+            return ProgressBar(
+                total=1,
+                completed=1,
+                width=None if self.bar_width is None else max(1, self.bar_width),
+                pulse=False,
+                animation_time=task.get_time(),
+                style=SKIPPED_STYLE,
+                complete_style=SKIPPED_STYLE,
+                finished_style=SKIPPED_STYLE,
+                pulse_style=SKIPPED_STYLE,
+            )
+        return super().render(task)
 
 
 class DetailsColumn(ProgressColumn):
@@ -21,7 +41,8 @@ class DetailsColumn(ProgressColumn):
         if unit and task.speed is not None and state is Status.RUNNING:
             speed = filesize.decimal(task.speed) if unit == "bytes" else f"{task.speed:,.1f} {unit}"
             parts.append(f"{speed}/s")
-        return Text(" | ".join(parts))
+        style = SKIPPED_STYLE if state is Status.SKIPPED else ""
+        return Text(" | ".join(parts), style=style)
 
 
 class GroupedProgress(Progress):
@@ -49,7 +70,7 @@ class ProgressTracker:
     def __post_init__(self)-> None:
         self.progress = GroupedProgress(
             TextColumn("{task.description}", markup=False),
-            BarColumn(bar_width=20),
+            StatusBarColumn(bar_width=20),
             DetailsColumn(),
             TimeElapsedColumn(),
             console=self.console, disable=self.quiet,
@@ -87,20 +108,24 @@ class ProgressTracker:
             self.progress.stop_task(task.id)
 
         self.progress.update(task.id, state=status, completed=completed, total=total)
-        if status is Status.RUNNING: self.progress.start_task(task.id)
-        elif status is not Status.WAITING: self.progress.stop_task(task.id)
-        self.progress.update(task.id, state=status, completed=completed, total=total)
 
     def update(self, name: str, status: Status, completed=0, total=None):
         task = self.tasks[name]
         if status is Status.RUNNING:
             self.current_step = task
         changed = status is not task.fields["state"]
-        done = (Status.COMPLETE, Status.SUPPLIED, Status.SKIPPED)
+        completed_states = (Status.COMPLETE, Status.SUPPLIED)
+        done = (*completed_states, Status.SKIPPED)
         count = completed if total is not None else None
 
         if status is not Status.RUNNING:
-            count, total = task.total if status in done else None, None
+            if status in completed_states:
+                count = task.total
+            elif status is Status.SKIPPED:
+                count = 0
+            else:
+                count = None
+            total = None
         self.set(task, status, count, total)
 
         if parent := task.fields["step"].parent:
@@ -109,13 +134,17 @@ class ProgressTracker:
                 for subprocess in subprocesses:
                     self.progress.update(subprocess.id, visible=True)
             proc_states = [subprocess.fields["state"] for subprocess in subprocesses]
-            count = sum(state in done for state in proc_states)
+            count = sum(state in completed_states for state in proc_states)
             count += sum(subprocess.percentage / 100 for subprocess in subprocesses
                          if subprocess.fields["state"] is Status.RUNNING)
             if Status.FAILED in proc_states or Status.CANCELLED in proc_states:
                 status = Status.FAILED if Status.FAILED in proc_states else Status.CANCELLED
             elif all(state in done for state in proc_states):
-                status = Status.SKIPPED if all(state is Status.SKIPPED for state in proc_states) else Status.COMPLETE
+                if all(state is Status.SKIPPED for state in proc_states):
+                    status = Status.SKIPPED
+                else:
+                    status = Status.COMPLETE
+                    count = len(subprocesses)
             else:
                 status = Status.WAITING if all(state is Status.WAITING for state in proc_states) else Status.RUNNING
             self.set(self.tasks[parent], status, count)
