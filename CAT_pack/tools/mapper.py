@@ -2,16 +2,103 @@ import logging
 import subprocess
 import tempfile
 import threading
+from dataclasses import dataclass
 from pathlib import Path
+from typing import ClassVar, TYPE_CHECKING
 
-from CAT_pack.config.settings import RatSettings
-from CAT_pack.io.parsers import FastqParser
 from CAT_pack.tools.tool_runner import run_tool, tool_output
 from CAT_pack.utils.errors import ExternalToolError
+
+if TYPE_CHECKING:
+    from CAT_pack.config.settings import RatSettings
+
+log = logging.getLogger("CAT_pack")
+
+
+@dataclass(frozen=True)
+class MapperSettings:
+    executable: str
+    reference: Path
+    threads: int
+    interlaced: bool = False
+    read_type: str = "short"
+    tool: ClassVar[str] = ""
+    index_suffixes: ClassVar[tuple[str, ...]] = ()
+    long_preset: ClassVar[str] = ""
+
+    def preset(self) -> str | None:
+        if not self.long_preset:
+            return None
+        return self._preset()
+
+    def _preset(self) -> str:
+        return self.long_preset if self.read_type == "long" else "sr"
+
+    def index_ready(self) -> bool:
+        return bool(self.index_suffixes) and all(
+            Path(f"{self.reference}{suffix}").is_file() for suffix in self.index_suffixes
+        )
+
+    def get_index_command(self) -> list[str] | None:
+        # minimap2 has no index files, it does this during mapping. So return none
+        if not self.index_suffixes:
+            return None
+        return [str(self.executable), "index", str(self.reference)]
+
+    def get_command(self, reads: list[str]) -> list[str]:
+        return [
+            str(self.executable),
+            *self._arguments(),
+            "-t", str(self.threads),
+            str(self.reference),
+            *reads,
+        ]
+
+    def _arguments(self) -> list[str]:
+        raise NotImplementedError
+
+
+@dataclass(frozen=True)
+class BwaMemSettings(MapperSettings):
+    tool: ClassVar[str] = "BWA MEM"
+    index_suffixes: ClassVar[tuple[str, ...]] = (".amb", ".ann", ".bwt", ".pac", ".sa")
+
+    def _arguments(self) -> list[str]:
+        return ["mem", *(["-p"] if self.interlaced else [])]
+
+
+@dataclass(frozen=True)
+class BwaMem2Settings(BwaMemSettings):
+    tool: ClassVar[str] = "BWA-MEM2"
+    index_suffixes: ClassVar[tuple[str, ...]] = (".0123", ".amb", ".ann", ".bwt.2bit.64", ".pac")
+
+
+@dataclass(frozen=True)
+class Minimap2Settings(MapperSettings):
+    tool: ClassVar[str] = "minimap2"
+    long_preset: ClassVar[str] = "map-ont"
+
+    def _arguments(self) -> list[str]:
+        return ["-ax", self._preset()]
+
+
+@dataclass(frozen=True)
+class MinibwaSettings(MapperSettings):
+    tool: ClassVar[str] = "minibwa"
+    index_suffixes: ClassVar[tuple[str, ...]] = (".l2b", ".mbw")
+    long_preset: ClassVar[str] = "lr"
+
+    def get_index_command(self) -> list[str] | None:
+        return [str(self.executable), "index", "-t", str(self.threads), str(self.reference)]
+
+    def _arguments(self) -> list[str]:
+        return ["map", "-x", self._preset()]
 
 
 def _feed_interlaced_fastq(process: subprocess.Popen, path: Path, errors: list[BaseException]) -> None:
     """Give BWA pairs with headers ending in _1/_2 """
+    from CAT_pack.io.parsers import FastqParser
+
     try:
         for chunk in FastqParser(path, interlaced=True).iter_bwa_fastq():
             process.stdin.write(chunk)
@@ -27,44 +114,37 @@ def _feed_interlaced_fastq(process: subprocess.Popen, path: Path, errors: list[B
                 pass
 
 
-def check_index(contigs_fasta: Path, mapper: str = "bwa") -> bool:
-    suffixes = ((".0123", ".amb", ".ann", ".bwt.2bit.64", ".pac")
-                if mapper == "bwa-mem2" else (".amb", ".ann", ".bwt", ".pac", ".sa"))
-    return all(
-        Path(f"{contigs_fasta}{suffix}").is_file()
-        for suffix in suffixes
-    )
-
-
-
-
-def run_bwa_mem(settings: RatSettings, report)-> None:
+def run_mapper(settings: "RatSettings", report) -> None:
     files = settings.files
-    tool = "BWA-MEM2" if settings.mapper == "bwa-mem2" else "BWA MEM"
+    mapping = settings.mapping
+    tool = mapping.tool
+    preset = mapping.preset()
 
-    log = logging.getLogger("CAT_pack")
+    preset_note = f" -x {preset}" if preset else ""
     log.info(
-        "Running %s for read mapping. Output: %s. Please cite %s and SAMtools "
-        "when using RAT in your publication!", tool, files.bam_files[0], tool)
+        "Running %s%s for read mapping. Output: %s. Please cite %s and SAMtools "
+        "when using RAT in your publication!", tool, preset_note, files.bam_files[0], tool)
     with (
         tempfile.TemporaryDirectory(prefix="RAT-", dir=files.bam_files[0].parent) as tmp,
-        tool_output(tool) as bwa_output,
+        tool_output(tool) as mapper_output,
         tool_output("SAMtools") as samtools_output,
     ):
         try:
-            if check_index(files.contigs_fasta, settings.mapper):
+            index = mapping.get_index_command()
+            if index is None:
+                log.info("%s indexes the contigs while mapping.", tool)
+            elif mapping.index_ready():
                 log.info("Contigs FASTA is already indexed.")
             else:
                 log.info("Indexing contigs FASTA...")
-                run_tool([str(settings.bwa), "index", str(files.contigs_fasta)],
-                    tool,"index")
+                run_tool(index, tool, "index")
         except Exception as error:
             log.exception(error)
             raise ExternalToolError(tool, f"Indexing failed: {error}") from error
 
         tmp = Path(tmp)
         tmp_bam_file = tmp / "sorted.bam"
-        bwa_process = None
+        mapper_process = None
         samtools_process = None
         feeder = None
         feed_errors: list[BaseException] = []
@@ -78,24 +158,17 @@ def run_bwa_mem(settings: RatSettings, report)-> None:
                 ["-"] if rewrite_names
                 else [str(path) for path in files.read_files[:1 if settings.interlaced else None]]
             )
-            bwa_command = [
-                str(settings.bwa), "mem",
-                *(["-p"] if settings.interlaced else []),
-                "-t", str(max(1, settings.threads)),
-                str(files.contigs_fasta),
-                *read_arguments,
-            ]
 
-            bwa_process = subprocess.Popen(
-                bwa_command,
+            mapper_process = subprocess.Popen(
+                mapping.get_command(read_arguments),
                 stdin=subprocess.PIPE if rewrite_names else None,
                 stdout=subprocess.PIPE,
-                stderr=bwa_output,
+                stderr=mapper_output,
             )
             if rewrite_names:
                 feeder = threading.Thread(
                     target=_feed_interlaced_fastq,
-                    args=(bwa_process, files.read_files[0], feed_errors),
+                    args=(mapper_process, files.read_files[0], feed_errors),
                 )
                 feeder.start()
 
@@ -112,23 +185,23 @@ def run_bwa_mem(settings: RatSettings, report)-> None:
                 if settings.sort_memory_mib is not None:
                     command[2:2] = ["-m", f"{settings.sort_memory_mib}M"]
 
-                samtools_process = subprocess.Popen(command, stdin=bwa_process.stdout,
+                samtools_process = subprocess.Popen(command, stdin=mapper_process.stdout,
                                                     stdout=samtools_output,
                                                     stderr=samtools_output)
             finally:
-                bwa_process.stdout.close()
+                mapper_process.stdout.close()
 
-            samtool_status = samtools_process.wait()
+            samtools_status = samtools_process.wait()
             if feeder is not None:
                 feeder.join()
-            bwa_status = bwa_process.wait()
+            mapper_status = mapper_process.wait()
 
             if feed_errors:
                 raise feed_errors[0]
-            if bwa_status != 0:
-                raise ExternalToolError(tool, f"Mapping failed with exit code {bwa_status}.")
-            if samtool_status != 0:
-                raise ExternalToolError("Samtools", f"Mapping failed due to an unexpected error during samtools running. Error {samtool_status}")
+            if mapper_status != 0:
+                raise ExternalToolError(tool, f"Mapping failed with exit code {mapper_status}.")
+            if samtools_status != 0:
+                raise ExternalToolError("Samtools", f"Mapping failed due to an unexpected error during samtools running. Error {samtools_status}")
 
             tmp_bam_file.replace(files.bam_files[0])
 
@@ -137,19 +210,17 @@ def run_bwa_mem(settings: RatSettings, report)-> None:
                 f"Mapping failed with error: {error}")
 
         finally:
-            for process in (samtools_process, bwa_process):
+            for process in (samtools_process, mapper_process):
                 if process is not None and process.poll() is None:
                     process.kill()
-            if bwa_process is not None and bwa_process.stdin is not None and not bwa_process.stdin.closed:
+            if mapper_process is not None and mapper_process.stdin is not None and not mapper_process.stdin.closed:
                 try:
-                    bwa_process.stdin.close()
+                    mapper_process.stdin.close()
                 except OSError:
                     pass
             if feeder is not None:
                 feeder.join()
 
-            for process in (samtools_process, bwa_process):
+            for process in (samtools_process, mapper_process):
                 if process is not None:
                     process.wait()
-
-    return None

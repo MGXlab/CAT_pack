@@ -1,21 +1,24 @@
 import logging
 import shutil
 import sys
+from collections import deque
 from dataclasses import replace, fields
 from datetime import datetime
 from decimal import Decimal
+from itertools import islice
 from pathlib import Path
 
 from .options import AlignerName, BatOptions, CatOptions, ExecutionOptions, DiamondOptions, PrepareOptions, \
-    MemoryOptions, DownloadOptions, RatOptions, AnnotationOptions, AddNamesOptions, SummariseOptions, MMseqsOptions
+    MemoryOptions, DownloadOptions, RatOptions, AnnotationOptions, AddNamesOptions, SummariseOptions, MMseqsOptions, \
+    Mapper, ReadType
 from .settings import (
     BatFiles, BatSettings, CatFiles, CatSettings, ClassificationSettings, DatabaseFiles, DiamondParameters,
     DiamondPrepareSettings, DiamondSettings, ExecutionSettings, MMseqsPrepareSettings, MMseqsSettings,
     PrepareOutputs, PrepareSettings, TaxonomyFiles, MemorySettings,
     DownloadFile, DownloadOutputs, DownloadSettings, NRUrls, GTDBUrls, GTDBDownloadOutputs, RatFiles, RatSettings,
-    AddNamesSettings, AddNamesFiles, ParserSettings, SummariseSettings, SummariseFiles,
+    AddNamesSettings, AddNamesFiles, ParserSettings, SummariseSettings, SummariseFiles, ReadMapper,
 )
-from ..io.parsers import BinParser, FastqParser
+from ..io.parsers import BinParser, FastqParser, optionally_compressed_handle
 from ..utils.check import (
     check_db_file, check_diamond, check_fasta_file, check_folder, check_integer, check_number,
     check_output_prefix, check_outputs, check_pyrodigal, check_file_not_empty, check_file,
@@ -545,8 +548,8 @@ def validate_rat_files(args: RatOptions) -> RatFiles:
             "taxids_with_multiple_offspring",
             "Branching taxids",
         )
-
-    reformat_interlaced_names = False
+        
+        reformat_interlaced_names = False
     if args.interlaced and len(args.read_file) != 1:
         checks.add(InputError(
             "--interlaced needs only one --read_file.",
@@ -556,14 +559,23 @@ def validate_rat_files(args: RatOptions) -> RatFiles:
     elif len(args.read_file) > 2:
         checks.add(InputError(
             "Too many read files",
-            hint="supply one or two read files.",
+            hint="Supply one or two read files.",
         ))
+
+    if args.read_file:
+        checks.check(
+            validate_read_layout, args.mapper, args.read_type, len(args.read_file),
+            args.interlaced, has_bam=bool(args.bam_file),
+        )
 
     for read_file in args.read_file:
         path = checks.check(check_file_not_empty, read_file, "Read file")
         read_files.append(path)
+        if path is not None:
+            read_length_check(path, args.read_type)
 
-    if args.interlaced and len(args.read_file) == 1 and read_files[0] is not None:
+    long_reads = str(args.read_type).lower() == "long" and not args.bam_file
+    if args.interlaced and len(args.read_file) == 1 and read_files[0] is not None and not long_reads:
         log.warning("Starting interleaved read file validation, this may take a while...")
         parser = FastqParser(read_files[0], interlaced=True)
         checks.check(parser.validate)
@@ -639,10 +651,70 @@ def make_bat_options(args: RatOptions) -> BatOptions:
                       **shared)
 
 
+def validate_mapper(mapper: str, read_type: str, *, mapping: bool) -> tuple[Mapper, ReadType]:
+    try:
+        mapper = Mapper(mapper.lower())
+    except ValueError:
+        raise InputError("Mapper must be bwa, bwa-mem2, minimap2, or minibwa.") from None
+    try:
+        read_type = ReadType(read_type.lower())
+    except ValueError:
+        raise InputError("Read type must be short or long.") from None
+    if mapping and read_type is ReadType.long and not ReadMapper[mapper.name].supports_long_reads:
+        raise InputError(
+            "Long reads require minimap2 or minibwa.",
+            hint="Use --mapper minimap2 or --mapper minibwa.",
+        )
+    return mapper, read_type
+
+
+def read_length_check(path: Path, read_type_supplied: str) -> None:
+    def lengths(lines: list[str]) -> list[int]:
+        return [len(lines[i].rstrip()) for i in range(1, len(lines), 4) if lines[i - 1].startswith("@")]
+
+    with optionally_compressed_handle(path) as handle:
+        head = list(islice(handle, 100))
+        tail = list(deque(handle, maxlen=100))
+    found = lengths(head) + lengths(tail)
+    if not found:
+        return
+    long = any(length >= 1000 for length in found)
+    short = any(length < 1000 for length in found)
+    read_type = "short and long" if long and short else "long" if long else "short"
+    if read_type in {"short", "long"} and read_type != read_type_supplied:
+        log.warning("Detected %s reads in %s. We suggest using --read_type %s.", read_type, path.name, read_type)
+        return
+    log.warning("Detected %s reads in %s.", read_type, path.name)
+
+
+def validate_read_layout(
+    mapper: str, read_type: str, n_reads: int, interlaced: bool, *, has_bam: bool,
+) -> None:
+    if has_bam or n_reads == 0 or read_type.lower() != ReadType.long:
+        return
+    try:
+        selected = ReadMapper[Mapper(mapper.lower()).name]
+    except ValueError:
+        return
+    if not selected.supports_long_reads:
+        return
+    if interlaced:
+        raise InputError(
+            "Long-read mapping can't be combined with --interlaced.",
+            hint="Remove --interlaced, or use --read_type short.",
+        )
+    if n_reads != 1:
+        raise InputError(
+            "Long-read mapping takes one --read_file.",
+            hint="Supply one read file, or use --read_type short.",
+        )
+
+
 def validate_rat_args(args: RatOptions) -> RatSettings:
     checks = ValErrorCollector()
-    if args.mapper not in {"bwa", "bwa-mem2"}:
-        checks.add(InputError("Mapper must be bwa or bwa-mem2."))
+    mapping = bool(args.read_file) and not args.bam_file
+    mapper_choice = checks.check(validate_mapper, args.mapper, args.read_type, mapping=mapping)
+    mapper, read_type = mapper_choice if mapper_choice is not None else (args.mapper, args.read_type)
     aligner_name = checks.check(validate_aligner_options, args)
     files = checks.check(validate_rat_files, args)
     execution = checks.check(validate_execution, args)
@@ -651,12 +723,11 @@ def validate_rat_args(args: RatOptions) -> RatSettings:
                                    args.alignment_unmapped is not None)
     log.info(f"Validating classification arguments")
     classification = checks.check(validate_classification, args.range_, args.fraction, parser_settings)
-    bwa = None
-    if args.read_file and not args.bam_file:
-        bwa = checks.check(shutil.which, str(args.path_to_bwa or args.mapper))
-        if bwa is None:
-            checks.add(ExternalToolError("BWA-MEM2" if args.mapper == "bwa-mem2" else "BWA",
-                                         "executable not found.", hint="Supply --path_to_bwa."))
+    mapper_executable = None
+    if mapping and mapper_choice is not None:
+        mapper_executable = checks.check(shutil.which, str(args.path_to_bwa or mapper))
+        if mapper_executable is None:
+            checks.add(ExternalToolError(mapper, "executable not found.", hint="Supply --path_to_bwa."))
 
     samtools = checks.check(shutil.which, str(args.path_to_samtools))
     if samtools is None:
@@ -713,12 +784,20 @@ def validate_rat_args(args: RatOptions) -> RatSettings:
         checks.finish()
 
 
+    read_mapping = None
+    if mapper_executable is not None and files is not None and execution is not None:
+        read_mapping = ReadMapper[mapper.name].build(
+            mapper_executable, files.contigs_fasta, execution.threads, args.interlaced, read_type,
+        )
+
     return RatSettings(
         files=files, log_file=args.log_path,
-        bwa=bwa, samtools=samtools,
-        mapper=args.mapper,
+        samtools=samtools,
+        mapper=mapper,
+        read_type=read_type,
         interlaced=args.interlaced,
         sort_memory_mib=args.sort_memory_mib,
+        mapping=read_mapping,
         threads=execution.threads, quiet=execution.quiet,
         verbose=execution.verbose, debug=execution.debug,
         memory=execution.memory, cat=cat_settings, bat=bat_settings,

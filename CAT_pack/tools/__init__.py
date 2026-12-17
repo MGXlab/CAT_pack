@@ -9,8 +9,8 @@ gpu.py
 This python script checks for CUDA and MMseqs2 compatibility.
 
 mapper.py
-This python script runs creates a sorted bam file. It uses bwa mem or bwa-mem2
-and pipes the output into samtools directly
+This python script creates a sorted bam file. It uses bwa mem, bwa-mem2,
+minimap2, or minibwa and pipes the output into samtools directly.
 
 pyrodigal.py
 runs protein prediction (with now only pyrodigal being supported).

@@ -1,6 +1,7 @@
 """input parsers"""
 import bz2
 import gzip
+import io
 import logging
 import os
 from array import array
@@ -11,6 +12,7 @@ from itertools import chain, islice
 from pathlib import Path
 from typing import Iterator, Literal, TextIO
 
+
 import numpy as np
 
 from CAT_pack.utils.typing import EntityType
@@ -18,6 +20,11 @@ from .reference_mapping import read_fastaid2LCAtaxid
 from .. import tax
 from ..config.settings import BatFiles, CatFiles, ParserSettings
 from ..utils.errors import InputError
+
+try:
+    import rapidgzip
+except ImportError:
+    rapidgzip = None
 
 log = logging.getLogger("CAT_pack")
 parser_settings = ParserSettings()
@@ -594,9 +601,13 @@ def optionally_compressed_handle(
         reading/writing/appending in text mode.
     """
     path = Path(file_path)
-    opener = (
-        gzip.open if path.suffix == ".gz"
-        else bz2.open if path.suffix == ".bz2"
-        else open
-    )
-    return opener(path, mode[0] + "t", encoding="utf-8")
+    text_mode = mode[0] + "t"
+
+    # Return a rapidgzip opener when rapidgzip is installed and mode is open
+    if path.suffix == ".gz" and rapidgzip and mode[0] == "r":
+        return io.TextIOWrapper(
+            rapidgzip.open(path, parallelization=0), encoding="utf-8"
+        )
+
+    opener = {".gz": gzip.open, ".bz2": bz2.open}.get(path.suffix, open)
+    return opener(path, text_mode, encoding="utf-8")
