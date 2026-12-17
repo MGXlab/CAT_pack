@@ -465,7 +465,7 @@ def cat(
         ] = CatOptions.tmpdir,
         compress: Annotated[
             bool,
-            Option("--compress", help="Compress the alignment output file."),
+            Option("--compress", help="Compress the intermediate output files. Such as the alignment table."),
         ] = CatOptions.compress,
         log_file: Annotated[
             Path | None,
@@ -585,7 +585,7 @@ def bat(
         ] = BatOptions.tmpdir,
         compress: Annotated[
             bool,
-            Option("--compress", help="Compress the alignment output file."),
+            Option("--compress", help="Compress the intermediate output files. Such as the alignment table."),
         ] = BatOptions.compress,
         log_file: Annotated[
             Path | None,
@@ -789,7 +789,7 @@ def rat(contigs_fasta: Annotated[
         fraction: Annotated[float, Option("--fraction", "-f", min=0, max=0.99)] = float(RatOptions.fraction),
         top: Annotated[int, Option("--top", min=0, max=100)] = RatOptions.top,
         tmpdir: Annotated[Path | None, Option("--tmpdir")] = RatOptions.tmpdir,
-        compress: Annotated[bool, Option("--compress", help="Compress generated CAT/BAT protein alignments.")] = RatOptions.compress,
+        compress: Annotated[bool, Option("--compress", help="Compress the intermediate output files. Such as the alignment table.")] = RatOptions.compress,
         no_stars: Annotated[bool, Option("--no_stars")] = RatOptions.no_stars,
         log_file: Annotated[Path | None, Option("--log_file")] = RatOptions.log_file,
         aligner: Annotated[str, Option("--aligner", help="Protein aligner; direct nucleotide searches require DIAMOND.")] = RatOptions.aligner,
