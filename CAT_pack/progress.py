@@ -12,28 +12,48 @@ from .pipeline import Step
 from .utils.logging import Status
 
 SKIPPED_STYLE = "dim white"
+COMPLETED_STATUSES = (Status.COMPLETE, Status.SUPPLIED)
+DONE_STATUSES = (*COMPLETED_STATUSES, Status.SKIPPED)
 
 
 class StatusBarColumn(BarColumn):
     def render(self, task: Task) -> ProgressBar:
-        if task.fields.get("state") is Status.SKIPPED:
-            return ProgressBar(
-                total=1,
-                completed=1,
-                width=None if self.bar_width is None else max(1, self.bar_width),
-                pulse=False,
-                animation_time=task.get_time(),
-                style=SKIPPED_STYLE,
-                complete_style=SKIPPED_STYLE,
-                finished_style=SKIPPED_STYLE,
-                pulse_style=SKIPPED_STYLE,
-            )
-        return super().render(task)
+        state = task.fields.get("state")
+        width = None if self.bar_width is None else max(1, self.bar_width)
+        total = max(0, task.total) if task.total is not None else None
+        completed = max(0, task.completed)
+        pulse = False
+        style, complete_style, finished_style, pulse_style = (
+            self.style, self.complete_style, self.finished_style, self.pulse_style,
+        )
+
+        if state is Status.SKIPPED:
+            total, completed = 1, 1
+            style = complete_style = finished_style = pulse_style = SKIPPED_STYLE
+        elif state is Status.WAITING:
+            total, completed = total or 1, 0
+        elif state is Status.RUNNING:
+            pulse = not (completed > 0 and total is not None and total > 0)
+        elif not total:
+            total, completed = 1, int(state in COMPLETED_STATUSES)
+
+        return ProgressBar(
+            total=total,
+            completed=completed,
+            width=width,
+            pulse=pulse,
+            animation_time=task.get_time(),
+            style=style,
+            complete_style=complete_style,
+            finished_style=finished_style,
+            pulse_style=pulse_style,
+        )
 
 
 class DetailsColumn(ProgressColumn):
     def render(self, task: Task) -> Text:
-        state, unit = task.fields["state"], task.fields["step"].unit
+        state = task.fields["state"]
+        unit = task.fields["step"].unit
         parts = [str(state)]
         if unit == "bytes":
             total = filesize.decimal(task.total) if task.total is not None else "?"
@@ -67,14 +87,16 @@ class ProgressTracker:
     last_update: float = field(default=0.0, init=False)
     current_step: Task = field(init=False, repr=False)
 
-    def __post_init__(self)-> None:
+    def __post_init__(self) -> None:
         self.progress = GroupedProgress(
             TextColumn("{task.description}", markup=False),
             StatusBarColumn(bar_width=20),
             DetailsColumn(),
             TimeElapsedColumn(),
-            console=self.console, disable=self.quiet,
-            refresh_per_second=1, speed_estimate_period=60,
+            console=self.console,
+            disable=self.quiet,
+            refresh_per_second=1,
+            speed_estimate_period=60,
         )
 
         for step in self.steps:
@@ -88,74 +110,89 @@ class ProgressTracker:
 
     def add(self, step: Step, total=1, visible=True) -> None:
         label = step.display_name or step.name
-        self.progress.add_task(f"  {label}" if step.parent else label, total=total,
-                               start=False, visible=visible, step=step, state=Status.WAITING)
+        self.progress.add_task(
+            f"  {label}" if step.parent else label,
+            total=total,
+            start=False,
+            visible=visible,
+            step=step,
+            state=Status.WAITING,
+        )
         self.tasks[step.name] = self.progress.tasks[-1]
 
     def subprocesses(self, name: str) -> list[Task]:
         return [task for task in self.tasks.values() if task.fields["step"].parent == name]
 
-    def set(self, task: Task, status: Status, completed=None, total=None):
-        if status is Status.WAITING:
-            # Waiting tasks should never show a pulsing bar.
-            # Force a bar with 0% progress.
-            completed = 0
-            total = total if total not in (None, 0) else (task.total or 1)
-
+    def set(self, task: Task, status: Status, completed=None, total=None) -> None:
         if status is Status.RUNNING:
             self.progress.start_task(task.id)
         elif status is not Status.WAITING:
             self.progress.stop_task(task.id)
-
         self.progress.update(task.id, state=status, completed=completed, total=total)
 
-    def update(self, name: str, status: Status, completed=0, total=None):
+    def _update_parent(self, parent: str, status: Status, task_visible: bool) -> None:
+        subprocesses = self.subprocesses(parent)
+        if not task_visible and status not in (Status.WAITING, Status.SKIPPED):
+            for subprocess in subprocesses:
+                self.progress.update(subprocess.id, visible=True)
+
+        proc_states = [subprocess.fields["state"] for subprocess in subprocesses]
+        count = sum(state in COMPLETED_STATUSES for state in proc_states)
+        count += sum(
+            subprocess.percentage / 100
+            for subprocess in subprocesses
+            if subprocess.fields["state"] is Status.RUNNING
+        )
+
+        if Status.FAILED in proc_states:
+            parent_status = Status.FAILED
+        elif Status.CANCELLED in proc_states:
+            parent_status = Status.CANCELLED
+        elif all(state is Status.SKIPPED for state in proc_states):
+            parent_status = Status.SKIPPED
+        elif all(state in DONE_STATUSES for state in proc_states):
+            parent_status = Status.COMPLETE
+            count = len(subprocesses)
+        elif all(state is Status.WAITING for state in proc_states):
+            parent_status = Status.WAITING
+        else:
+            parent_status = Status.RUNNING
+
+        self.set(self.tasks[parent], parent_status, count)
+
+    def update(self, name: str, status: Status, completed=0, total=None) -> None:
         task = self.tasks[name]
         if status is Status.RUNNING:
             self.current_step = task
         changed = status is not task.fields["state"]
-        completed_states = (Status.COMPLETE, Status.SUPPLIED)
-        done = (*completed_states, Status.SKIPPED)
-        count = completed if total is not None else None
 
-        if status is not Status.RUNNING:
-            if status in completed_states:
+        if status is Status.RUNNING:
+            count = completed if total is not None else None
+        else:
+            total = None
+            if status in COMPLETED_STATUSES:
                 count = task.total
             elif status is Status.SKIPPED:
                 count = 0
             else:
                 count = None
-            total = None
+
         self.set(task, status, count, total)
 
         if parent := task.fields["step"].parent:
-            subprocesses = self.subprocesses(parent)
-            if not task.visible and status not in (Status.WAITING, Status.SKIPPED):
-                for subprocess in subprocesses:
-                    self.progress.update(subprocess.id, visible=True)
-            proc_states = [subprocess.fields["state"] for subprocess in subprocesses]
-            count = sum(state in completed_states for state in proc_states)
-            count += sum(subprocess.percentage / 100 for subprocess in subprocesses
-                         if subprocess.fields["state"] is Status.RUNNING)
-            if Status.FAILED in proc_states or Status.CANCELLED in proc_states:
-                status = Status.FAILED if Status.FAILED in proc_states else Status.CANCELLED
-            elif all(state in done for state in proc_states):
-                if all(state is Status.SKIPPED for state in proc_states):
-                    status = Status.SKIPPED
-                else:
-                    status = Status.COMPLETE
-                    count = len(subprocesses)
-            else:
-                status = Status.WAITING if all(state is Status.WAITING for state in proc_states) else Status.RUNNING
-            self.set(self.tasks[parent], status, count)
+            self._update_parent(parent, status, task.visible)
 
-        if changed: self.progress.refresh()
+        if changed:
+            self.progress.refresh()
 
-    def queue(self, paths: list[Path]):
+    def queue(self, paths: list[Path]) -> None:
         for path in paths:
-            self.add(Step(str(path), parent="Downloading", display_name=path.name, unit="bytes"), total=None)
+            self.add(
+                Step(str(path), parent="Downloading", display_name=path.name, unit="bytes"),
+                total=None,
+            )
 
-    def report_download(self, path: Path, completed: int, total: int | None):
+    def report_download(self, path: Path, completed: int, total: int | None) -> None:
         task = self.tasks[str(path)]
         now = self.progress.get_time()
         if task is not self.active:
@@ -166,7 +203,7 @@ class ProgressTracker:
         self.set(task, Status.RUNNING, completed, total)
         self.last_update = now
 
-    def finish(self, status: Status):
+    def finish(self, status: Status) -> None:
         if self.active is not None:
             self.set(self.active, Status.COMPLETE if self.active.finished else status)
 
@@ -185,7 +222,7 @@ class ProgressTracker:
             finally:
                 self.finish(status)
 
-    def __call__(self, step, status, completed, total) -> None:
+    def __call__(self, step, status, completed=0, total=None) -> None:
         self.update(step, status, completed, total)
 
     def progress_next(self) -> None:
