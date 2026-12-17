@@ -135,7 +135,7 @@ class RatOptions(AnnotationOptions):
     read2classification: bool = False
     unmapped2classification: Path | None = None
     mapping_quality: int = 2
-    mapper: Mapper = Mapper.bwa
+    mapper: Mapper = Mapper.minibwa
     read_type: ReadType = ReadType.short
     path_to_bwa: Path | str | None = None
     path_to_samtools: Path | str = 'samtools'
