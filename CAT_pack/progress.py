@@ -75,6 +75,18 @@ class ProgressTracker:
         return [task for task in self.tasks.values() if task.fields["step"].parent == name]
 
     def set(self, task: Task, status: Status, completed=None, total=None):
+        if status is Status.WAITING:
+            # Waiting tasks should never show a pulsing bar.
+            # Force a bar with 0% progress.
+            completed = 0
+            total = total if total not in (None, 0) else (task.total or 1)
+
+        if status is Status.RUNNING:
+            self.progress.start_task(task.id)
+        elif status is not Status.WAITING:
+            self.progress.stop_task(task.id)
+
+        self.progress.update(task.id, state=status, completed=completed, total=total)
         if status is Status.RUNNING: self.progress.start_task(task.id)
         elif status is not Status.WAITING: self.progress.stop_task(task.id)
         self.progress.update(task.id, state=status, completed=completed, total=total)
