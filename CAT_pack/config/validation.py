@@ -2,6 +2,7 @@ import logging
 import shutil
 import sys
 from collections import deque
+from collections.abc import Iterable
 from dataclasses import replace, fields
 from datetime import datetime
 from decimal import Decimal
@@ -10,13 +11,14 @@ from pathlib import Path
 
 from .options import AlignerName, BatOptions, CatOptions, ExecutionOptions, DiamondOptions, PrepareOptions, \
     MemoryOptions, DownloadOptions, RatOptions, AnnotationOptions, AddNamesOptions, SummariseOptions, MMseqsOptions, \
-    Mapper, ReadType
+    Mapper, OfficialRank, PlotType, ReadType, VisualizeOptions
 from .settings import (
     BatFiles, BatSettings, CatFiles, CatSettings, ClassificationSettings, DatabaseFiles, DiamondParameters,
     DiamondPrepareSettings, DiamondSettings, ExecutionSettings, MMseqsPrepareSettings, MMseqsSettings,
     PrepareOutputs, PrepareSettings, TaxonomyFiles, MemorySettings,
     DownloadFile, DownloadOutputs, DownloadSettings, NRUrls, GTDBUrls, GTDBDownloadOutputs, RatFiles, RatSettings,
     AddNamesSettings, AddNamesFiles, ParserSettings, SummariseSettings, SummariseFiles, ReadMapper,
+    VisualizeSettings, VisualizeFiles,
 )
 from ..io.parsers import BinParser, FastqParser, optionally_compressed_handle
 from ..utils.check import (
@@ -876,7 +878,114 @@ def validate_summarise(args: SummariseOptions) -> SummariseSettings:
     )
 
 
-def get_validated_settings(args: CatOptions | BatOptions | RatOptions | PrepareOptions | AddNamesOptions | SummariseOptions) -> CatSettings | BatSettings | RatSettings | PrepareSettings | AddNamesSettings | SummariseSettings:
+def validate_rank(rank: OfficialRank | str) -> OfficialRank:
+    try:
+        return OfficialRank(rank.lower())
+    except ValueError:
+        raise InputError(
+            f"Unknown rank '{rank}'.",
+            hint="Choose one of: " + ", ".join(OfficialRank),
+        ) from None
+
+
+def validate_plots(requested_plots: Iterable[PlotType | str]) -> tuple[PlotType, ...]:
+    requested = tuple(requested_plots)
+    if not requested:
+        raise InputError(
+            "At least one plot type is required.",
+            hint="Choose from: " + ", ".join(PlotType),
+        )
+
+    valid_plots: list[PlotType] = []
+    unknown_plots: list[str] = []
+    for plot_name in requested:
+        try:
+            valid_plots.append(PlotType(plot_name.lower()))
+        except ValueError:
+            unknown_plots.append(str(plot_name))
+
+    if unknown_plots:
+        raise InputError(
+            f"Unknown plot(s): {', '.join(unknown_plots)}.",
+            hint="Choose from: " + ", ".join(PlotType),
+        )
+    return PlotType.resolve(valid_plots)
+
+
+def validate_visualize(options: VisualizeOptions) -> VisualizeSettings:
+    checks = ValErrorCollector()
+    execution = checks.check(validate_execution, options)
+
+    if not options.input_files:
+        checks.add(InputError("At least one abundance file is required (-i)."))
+
+    abundance_files: list[Path] = []
+    for path in options.input_files:
+        checked = checks.check(check_file_not_empty, path, "Abundance file")
+        if checked is not None:
+            abundance_files.append(checked)
+
+    taxonomy_names = None
+    if options.database is not None:
+        database = checks.check(check_folder, options.database, "Database folder")
+        if database is not None:
+            taxonomy_names = checks.check(
+                check_file_not_empty, database / "names.dmp", "Taxonomy names file",
+            )
+
+    rank = checks.check(validate_rank, options.rank)
+    top = checks.check(check_integer, options.top, "--top", 1, 10_000)
+    plots = checks.check(validate_plots, options.plots)
+
+    if options.sample_names is None:
+        sample_names = tuple(path.stem for path in options.input_files)
+    else:
+        sample_names = options.sample_names
+        if len(sample_names) != len(options.input_files):
+            checks.add(InputError(
+                "--sample_names must have one name per -i file.",
+                hint=f"Got {len(sample_names)} names for {len(options.input_files)} files.",
+            ))
+
+    out_dir = options.out_dir
+    lock_names = {".visualize.lock", ".visualize.log.lock"}
+    if out_dir.exists() and not out_dir.is_dir():
+        checks.add(InputError(
+            "Output path exists and is not a directory.",
+            path=out_dir,
+        ))
+    elif not options.force and out_dir.exists() and any(
+        path.name not in lock_names for path in out_dir.iterdir()
+    ):
+        checks.add(InputError(
+            "Output directory is not empty.",
+            path=out_dir,
+            hint="Use --force to overwrite, or pick another --out_dir.",
+        ))
+
+    checks.finish()
+
+    return VisualizeSettings(
+        files=VisualizeFiles(
+            input_files=tuple(abundance_files),
+            out_dir=out_dir,
+            names=taxonomy_names,
+        ),
+        log_file=options.log_path,
+        sample_names=sample_names,
+        rank=rank,
+        top=top if top is not None else options.top,
+        plots=plots,
+        force=options.force,
+        threads=execution.threads,
+        quiet=execution.quiet,
+        verbose=execution.verbose,
+        debug=execution.debug,
+        memory=execution.memory,
+    )
+
+
+def get_validated_settings(args: CatOptions | BatOptions | RatOptions | PrepareOptions | AddNamesOptions | SummariseOptions | VisualizeOptions) -> CatSettings | BatSettings | RatSettings | PrepareSettings | AddNamesSettings | SummariseSettings | VisualizeSettings:
     if isinstance(args, RatOptions):
         return validate_rat_args(args)
     if isinstance(args, (CatOptions, BatOptions)):
@@ -891,6 +1000,9 @@ def get_validated_settings(args: CatOptions | BatOptions | RatOptions | PrepareO
     if isinstance(args, SummariseOptions):
         log.debug(f"starting validation on SummariseOptions")
         return validate_summarise(args)
+    if isinstance(args, VisualizeOptions):
+        log.debug("Starting validation on VisualizeOptions")
+        return validate_visualize(args)
     raise TypeError(f"Hmmm, that type of options class I don't know yet")
 
 

@@ -23,7 +23,8 @@ from .cli_options import (
     DiamondPathOption, diamond_options, execution_options, mmseqs_options, memory_options, with_option_groups,
 )
 from .config.options import BatOptions, CatOptions, ExecutionOptions, DiamondOptions, MMseqsOptions, PrepareOptions, \
-    MemoryOptions, DownloadOptions, RatMode, RatOptions, AddNamesOptions, SummariseOptions, ReadType, Mapper
+    MemoryOptions, DownloadOptions, RatMode, RatOptions, AddNamesOptions, SummariseOptions, ReadType, Mapper, \
+    VisualizeOptions, OfficialRank, PlotType
 from .config.validation import get_file_names, make_prefix
 from .pipeline import build_plan, run_download, run
 from .progress import ProgressTracker
@@ -155,17 +156,20 @@ def show_dependencies(value: bool) -> None:
         ("BWA-MEM2", "bwa-mem2", "Alternative read mapper for RAT"),
         ("minimap2", "minimap2", "Long- and short-read mapper for RAT"),
         ("minibwa", "minibwa", "Long- and short-read mapper for RAT"),
+        ("KronaTools", "ktImportText", "Optional Krona HTML for visualize"),
     ):
         path = shutil.which(command)
         status = Text(path) if path else Text("Not found", style="yellow")
         table.add_row(name, usecase, status)
 
-    for package in ("numpy", "polars", "psutil", "pyrodigal", "rich", "typer", "pycuda"):
+    for package in ("numpy", "polars", "psutil", "pyrodigal", "rich", "typer", "pycuda", "matplotlib"):
         found = find_spec(package) is not None
         if package == "pycuda":
             usecase = "Optional GPU support"
         elif package == "pyrodigal":
             usecase = "Protein prediction package"
+        elif package == "matplotlib":
+            usecase = "Plotting dependency"
         else:
             usecase = "Required python package"
         status = Text("Found", style="green") if found else Text("Not found", style="yellow")
@@ -174,7 +178,7 @@ def show_dependencies(value: bool) -> None:
     Console().print(table)
     raise typer.Exit(0)
 
-@app.callback(options_metavar="(download | prepare | cat | bat | rat | add_names | summarise) [--check_dependencies] [-v / --version]", subcommand_metavar="", no_args_is_help=True)
+@app.callback(options_metavar="(download | prepare | cat | bat | rat | add_names | summarise | visualize) [--check_dependencies] [-v / --version]", subcommand_metavar="", no_args_is_help=True)
 def main(
     version: Annotated[bool | None, Option("--version", "-v", callback=version, help="Print version information and exit.")] = None,
     about: Annotated[bool, Option(
@@ -1063,3 +1067,99 @@ def summarise(
 
     if not quiet:
         console.print(Text(f"{outputs['Output']} is created!", style="green"))
+
+
+def _parse_sample_names(value: str | None) -> tuple[str, ...] | None:
+    if value is None:
+        return None
+    names = tuple(part.strip() for part in value.split(",") if part.strip())
+    return names or None
+
+
+@app.command(
+    "visualize",
+    options_metavar="-i <FILE> -o <DIR> [options]",
+)
+def visualize(
+    input_file: Annotated[list[Path], Option(
+        "--input_file", "-i",
+        metavar="<FILE>",
+        help="RAT complete abundance file. Repeat for multiple samples.",
+    )],
+    out_dir: Annotated[Path, Option(
+        "--out_dir", "-o",
+        metavar="<DIR>",
+        help="Directory for plot output files.",
+    )],
+    database: Annotated[Path | None, Option(
+        "--database", "-d",
+        metavar="<DIR>",
+        help="Database folder with names.dmp for resolving taxids to names.",
+    )] = VisualizeOptions.database,
+    sample_names: Annotated[str | None, Option(
+        "--sample_names",
+        metavar="<NAME,NAME,...>",
+        help="Comma-separated sample names matching -i order. Defaults to file stems.",
+    )] = VisualizeOptions.sample_names,
+    rank: Annotated[OfficialRank, Option(
+        "--rank",
+        metavar="<RANK>",
+        help=f"Official rank for stacked bar and heatmap plots ({', '.join(OfficialRank)}).",
+    )] = VisualizeOptions.rank,
+    top: Annotated[int, Option(
+        "--top",
+        help="Keep this many taxa and put the rest into Other.",
+    )] = VisualizeOptions.top,
+    plots: Annotated[list[PlotType], Option(
+        "--plots",
+        metavar=f"<{'|'.join(PlotType)}>",
+        help=f"Plot types to generate. Repeat to generate multiple.",
+    )] = list(VisualizeOptions.plots),
+    force: Annotated[bool, Option(
+        "--force",
+        help="Allow writing into a not empty output directory.",
+    )] = VisualizeOptions.force,
+    quiet: Annotated[bool, Option(
+        "--quiet", "-q",
+        help="Suppress verbosity.",
+    )] = VisualizeOptions.quiet,
+    debug: Annotated[bool, Option(
+        "--debug",
+        help="Show unexpected-error tracebacks.",
+    )] = VisualizeOptions.debug,
+):
+    """Make abundance plots from RAT complete.abundance tables."""
+    options = VisualizeOptions(
+        input_files=tuple(input_file),
+        out_dir=out_dir,
+        database=database,
+        sample_names=_parse_sample_names(sample_names),
+        rank=rank,
+        top=top,
+        plots=tuple(plots),
+        force=force,
+        quiet=quiet,
+        debug=debug,
+    )
+    console = Console(stderr=True)
+    log = init_logging(debug, quiet=quiet, console=console)
+
+    try:
+        argument_print(options, "visualize", log, console)
+        tracker = ProgressTracker(build_plan(options), quiet=quiet, console=console)
+        with tracker.display():
+            outputs = run(options, tracker)
+    except KeyboardInterrupt:
+        console.print("Visualisation cancelled.")
+        raise typer.Exit(code=130)
+    except CatError as error:
+        show_error(error, console)
+        raise typer.Exit(code=1)
+    except Exception:
+        log.exception("Unexpected error while visualising.", exc_info=debug)
+        if debug:
+            console.print_exception()
+        raise typer.Exit(code=1)
+
+    if not quiet:
+        console.print(Text(f"Plots written to {outputs['Output']}!", style="green"))

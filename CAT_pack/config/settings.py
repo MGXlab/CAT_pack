@@ -10,7 +10,7 @@ from decimal import Decimal
 from enum import Enum
 from pathlib import Path
 
-from CAT_pack.config.options import Mapper, ReadType
+from CAT_pack.config.options import Mapper, OfficialRank, PlotType, ReadType
 from CAT_pack.tools.mapper import (
     BwaMem2Settings, BwaMemSettings, MapperSettings, MinibwaSettings, Minimap2Settings,
 )
@@ -443,4 +443,22 @@ class SummariseFiles:
 class SummariseSettings(ExecutionSettings):
     files: SummariseFiles
     log_file: Path
+    force: bool
+
+
+@dataclass(frozen=True)
+class VisualizeFiles:
+    input_files: tuple[Path, ...]
+    out_dir: Path
+    names: Path | None
+
+
+@dataclass(frozen=True)
+class VisualizeSettings(ExecutionSettings):
+    files: VisualizeFiles
+    log_file: Path
+    sample_names: tuple[str, ...]
+    rank: OfficialRank
+    top: int
+    plots: tuple[PlotType, ...]
     force: bool

@@ -4,12 +4,12 @@ and within cli.py classname.value can be called to set the default value correct
 for the argument parser. So that you only have to change the defaults here.
 And can easily build or extend classes.
 """
-from ast import Str
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from decimal import Decimal
 from enum import Enum, StrEnum
 from pathlib import Path
-from typing import Literal
+from typing import Literal, Self
 
 AlignerName = Literal["diamond", "mmseqs2"]
 
@@ -175,3 +175,57 @@ class AddNamesOptions(ExecutionOptions):
     @property
     def log_path(self) -> Path:
         return self.output_file.with_name(f"{self.output_file.name}.log")
+
+
+class OfficialRank(StrEnum):
+    superkingdom = "superkingdom"
+    phylum = "phylum"
+    class_ = "class"
+    order = "order"
+    family = "family"
+    genus = "genus"
+    species = "species"
+
+
+class PlotType(StrEnum):
+    stacked_bar = "stacked_bar"
+    heatmap = "heatmap"
+    krona = "krona"
+    all = "all"
+
+    @classmethod
+    def all_plots(cls) -> tuple[Self, ...]:
+        """All concrete plot types (everything except all)."""
+        return tuple(plot for plot in cls if plot is not cls.all)
+
+    @classmethod
+    def resolve(cls, requested: Iterable[Self]) -> tuple[Self, ...]:
+        """Expand 'all' into concrete plot types and deduplicate in order."""
+        selected = tuple(requested)
+        if cls.all in selected:
+            return cls.all_plots()
+        return tuple(dict.fromkeys(selected))
+
+    @property
+    def requires_matplotlib(self) -> bool:
+        return self in {PlotType.stacked_bar, PlotType.heatmap}
+
+    @property
+    def min_samples(self) -> int:
+        return 2 if self is PlotType.heatmap else 1
+
+
+@dataclass(frozen=True, kw_only=True)
+class VisualizeOptions(ExecutionOptions):
+    input_files: tuple[Path, ...]
+    out_dir: Path
+    database: Path | None = None
+    sample_names: tuple[str, ...] | None = None
+    rank: OfficialRank = OfficialRank.genus
+    top: int = 15
+    plots: tuple[PlotType, ...] = (PlotType.all,)
+    force: bool = False
+
+    @property
+    def log_path(self) -> Path:
+        return self.out_dir / "visualize.log"
