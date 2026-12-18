@@ -1,6 +1,7 @@
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any, Callable
 
 from rich import filesize
 from rich.console import Console
@@ -8,8 +9,27 @@ from rich.progress import BarColumn, Progress, ProgressColumn, Task, TextColumn,
 from rich.progress_bar import ProgressBar
 from rich.text import Text
 
-from .pipeline import Step
-from .utils.logging import Status
+from .utils.logging import Report, Status
+
+
+@dataclass()
+class Step:
+    """
+    A simple dataclass currently acting like a dictionary that stores the
+    name of the step and reuse, if reuse is true it will use user provided data
+    """
+    name: str
+    supplied: bool = False
+    citation: str | None = None
+    runner: Callable[[Any, Report], Any] | None = None
+    result: Any = None
+    parent: str | None = None
+    display_name: str | None = None
+    unit: str | None = None
+    total: int | None = 1
+
+    def __str__(self) -> str:
+        return self.name
 
 SKIPPED_STYLE = "dim white"
 COMPLETED_STATUSES = (Status.COMPLETE, Status.SUPPLIED)

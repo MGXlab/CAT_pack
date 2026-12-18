@@ -5,7 +5,6 @@ import sys
 import tomllib
 from decimal import Decimal
 from functools import cache
-from importlib.metadata import PackageNotFoundError, metadata
 from importlib.util import find_spec
 from pathlib import Path
 from typing import Annotated, NamedTuple
@@ -24,8 +23,6 @@ from .cli_options import (
 )
 from .config.options import BatOptions, CatOptions, ExecutionOptions, DiamondOptions, MMseqsOptions, PrepareOptions, \
     MemoryOptions, DownloadOptions, RatMode, RatOptions, AddNamesOptions, SummariseOptions, ReadType, Mapper
-from .config.validation import get_file_names, make_prefix
-from .pipeline import build_plan, run_download, run
 from .progress import ProgressTracker
 from .utils.errors import CatError, InputError, show_error
 from .utils.logging import init_logging
@@ -55,6 +52,7 @@ def package_details() -> PackageDetails:
             return PackageDetails(f"CAT_pack v{project['version']}", authors, str(release_date))
 
     # Else get the package metadata
+    from importlib.metadata import PackageNotFoundError, metadata
     try:
         installed = metadata("CAT_pack")
     except PackageNotFoundError:
@@ -211,10 +209,12 @@ def download(
     console = Console(stderr=True)
     log = init_logging(args.debug, quiet=args.quiet, console=console)
     argument_print(args, "download", log, console)
-    tracker = ProgressTracker(build_plan(args), quiet=args.quiet, console=console)
+    from . import pipeline
+
+    tracker = ProgressTracker(pipeline.build_plan(args), quiet=args.quiet, console=console)
     try:
         with tracker.display():
-            files = run_download(args, tracker.update, tracker.report_download, tracker.queue)
+            files = pipeline.run_download(args, tracker.update, tracker.report_download, tracker.queue)
     except KeyboardInterrupt:
         console.print("\nDownload cancelled :(")
         raise typer.Exit(code=130)
@@ -286,6 +286,8 @@ def prepare(
 
 ):
     """Construct CAT/BAT/RAT database files."""
+    from .config.validation import get_file_names, make_prefix
+
     args = PrepareOptions(
         db_fasta=db_fasta,
         names=names_dmp,
@@ -306,10 +308,12 @@ def prepare(
     console = Console(stderr=True)
     log = init_logging(args.debug, quiet=args.quiet, console=console)
     argument_print(args, "prepare", log, console)
-    tracker = ProgressTracker(build_plan(args), quiet=args.quiet, console=console)
+    from . import pipeline
+
+    tracker = ProgressTracker(pipeline.build_plan(args), quiet=args.quiet, console=console)
     try:
         with tracker.display():
-            run(args, tracker)
+            pipeline.run(args, tracker)
     except KeyboardInterrupt:
         console.print("\nRun cancelled :(")
         raise typer.Exit(code=130)
@@ -674,10 +678,12 @@ def run_annotation_cli(arguments: CatOptions | BatOptions):
     if not arguments.quiet:
         console.print(f"Preparing for {tool} run\n\n")
     log.info(f"Preparing for {tool} run")
-    tracker = ProgressTracker(build_plan(arguments), quiet=arguments.quiet, console=console)
+    from . import pipeline
+
+    tracker = ProgressTracker(pipeline.build_plan(arguments), quiet=arguments.quiet, console=console)
     try:
         with tracker.display():
-            outputs = run(arguments, tracker)
+            outputs = pipeline.run(arguments, tracker)
     except KeyboardInterrupt:
         console.print("\nRun cancelled :(")
         raise typer.Exit(code=130)
@@ -858,10 +864,12 @@ def rat(contigs_fasta: Annotated[
     log.info("Loaded all arguments")
 
     argument_print(arguments, "RAT", log, console)
-    tracker = ProgressTracker(build_plan(arguments), quiet=arguments.quiet, console=console)
+    from . import pipeline
+
+    tracker = ProgressTracker(pipeline.build_plan(arguments), quiet=arguments.quiet, console=console)
     try:
         with tracker.display():
-            outputs = run(arguments, tracker)
+            outputs = pipeline.run(arguments, tracker)
     except KeyboardInterrupt:
         console.print("\nRun cancelled :(")
         raise typer.Exit(code=130)
@@ -974,10 +982,11 @@ def add_names(
     log = init_logging(debug, quiet=quiet, console=console)
 
     try:
+        from . import pipeline
         argument_print(args, "add_names", log, console)
-        tracker = ProgressTracker(build_plan(args), quiet=quiet, console=console)
+        tracker = ProgressTracker(pipeline.build_plan(args), quiet=quiet, console=console)
         with tracker.display():
-            outputs = run(args, tracker)
+            outputs = pipeline.run(args, tracker)
     except KeyboardInterrupt:
         console.print("Adding names cancelled.")
         raise typer.Exit(code=130)
@@ -1042,10 +1051,11 @@ def summarise(
     log = init_logging(debug, quiet=quiet, console=console)
 
     try:
+        from . import pipeline
         argument_print(args, "summarise", log, console)
-        tracker = ProgressTracker(build_plan(args), quiet=quiet, console=console)
+        tracker = ProgressTracker(pipeline.build_plan(args), quiet=quiet, console=console)
         with tracker.display():
-            outputs = run(args, tracker)
+            outputs = pipeline.run(args, tracker)
     except KeyboardInterrupt:
         console.print("Summarising cancelled.")
         raise typer.Exit(code=130)

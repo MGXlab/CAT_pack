@@ -27,6 +27,7 @@ from .prepare import (
     make_fastaid2LCAtaxid_file, make_mmseqs2_database, make_mmseqs2_gpu_database,
     write_taxids_with_multiple_offspring_file,
 )
+from .progress import Step
 from .reads import process_bam_file, load_classifications, extract_unclassified_sequences, run_rat_alignment, \
     write_unmapped2classification, calculate_abundances, classify_reads, write_reports
 from .tools.aligner import run_aligner
@@ -36,26 +37,6 @@ from .utils.check import check_output_prefix, check_outputs
 from .utils.errors import CatError
 from .utils.locking import lock_outputs
 from .utils.logging import Status, Report, file_logging
-
-
-@dataclass()
-class Step:
-    """
-    A simple dataclass currently acting like a dictionary that stores the
-    name of the step and reuse, if reuse is true it will use user provided data
-    """
-    name: str
-    supplied: bool = False
-    citation: str | None = None
-    runner: Callable[[Any, Report], Any] | None = None
-    result: Any = None
-    parent: str | None = None
-    display_name: str | None = None
-    unit: str | None = None
-    total: int | None = 1
-
-    def __str__(self) -> str:
-        return self.name
 
 
 def build_plan(args: CatOptions | BatOptions | RatOptions | PrepareOptions | DownloadOptions | AddNamesOptions | SummariseOptions, files=None) -> list[Step]:
