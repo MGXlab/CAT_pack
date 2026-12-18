@@ -15,9 +15,9 @@ from CAT_pack.utils.typing import EntityType
 from . import tax
 from .classification import ClassificationEngine
 from .config.options import BatOptions, CatOptions, PrepareOptions, DownloadOptions, RatOptions, AddNamesOptions, \
-    SummariseOptions
+    SummariseOptions, VisualizeOptions
 from .config.settings import BatFiles, BatSettings, CatFiles, CatSettings, DownloadOutputs, AddNamesSettings, \
-    SummariseSettings
+    SummariseSettings, VisualizeSettings
 from .config.validation import check_orfs_match_contigs, get_file_names, get_validated_settings, make_prefix, \
     validate_download, get_download_file_names, make_cat_options, make_bat_options
 from .io.parsers import ClassificationParser, optionally_compressed_handle, import_contig_lengths
@@ -36,6 +36,7 @@ from .utils.check import check_output_prefix, check_outputs
 from .utils.errors import CatError
 from .utils.locking import lock_outputs
 from .utils.logging import Status, Report, file_logging
+from .visualize import run_visualize
 
 
 @dataclass()
@@ -58,7 +59,7 @@ class Step:
         return self.name
 
 
-def build_plan(args: CatOptions | BatOptions | RatOptions | PrepareOptions | DownloadOptions | AddNamesOptions | SummariseOptions, files=None) -> list[Step]:
+def build_plan(args: CatOptions | BatOptions | RatOptions | PrepareOptions | DownloadOptions | AddNamesOptions | SummariseOptions | VisualizeOptions, files=None) -> list[Step]:
     if type(args) == PrepareOptions:
         return [
             Step("Input validation"),
@@ -164,6 +165,11 @@ def build_plan(args: CatOptions | BatOptions | RatOptions | PrepareOptions | Dow
         return [
             Step("Input validation"),
             Step("Summarise", total=2 if args.contigs_fasta else 1, runner=summarise)
+        ]
+    if isinstance(args, VisualizeOptions):
+        return [
+            Step("Input validation"),
+            Step("Write plots", total=3, runner=run_visualize),
         ]
     raise CatError("I haven't figured out how to build that specific plan")
 
@@ -322,12 +328,13 @@ def annotation_steps(options, settings_name: str, label: str, supplied: bool,
     return [adapt(step) for step in build_plan(options)[1:]]
 
 
-def run(args: CatOptions | BatOptions | RatOptions | PrepareOptions | AddNamesOptions | SummariseOptions, report: Report):
+def run(args: CatOptions | BatOptions | RatOptions | PrepareOptions | AddNamesOptions | SummariseOptions | VisualizeOptions, report: Report):
     log = logging.getLogger("CAT_pack")
 
     is_prepare = isinstance(args, PrepareOptions)
     is_add_names = isinstance(args, AddNamesOptions)
     is_summarise = isinstance(args, SummariseOptions)
+    is_visualize = isinstance(args, VisualizeOptions)
     if is_prepare: args = make_prefix(args)
     log_path = get_file_names(args).log_file if is_prepare else args.log_path
 
@@ -348,6 +355,9 @@ def run(args: CatOptions | BatOptions | RatOptions | PrepareOptions | AddNamesOp
         else:
             if is_add_names or is_summarise:
                 prefixes = [args.output_file]
+            elif is_visualize:
+                args.out_dir.mkdir(parents=True, exist_ok=True)
+                prefixes = [args.out_dir / "visualize"]
             else:
                 prefixes = [args.output_prefix]
             if isinstance(args, RatOptions):
@@ -387,6 +397,13 @@ def run(args: CatOptions | BatOptions | RatOptions | PrepareOptions | AddNamesOp
         if is_prepare:
             log.info("Preparation complete. Use -d %s with CAT_pack7 CAT or BAT.", settings.files.data_folder)
             return 0
+        if isinstance(args, VisualizeOptions):
+            return {
+                "Results": completed_steps[-1].result,
+                "Steps": completed_steps,
+                "Output": settings.files.out_dir,
+                "Log": settings.log_file,
+            }
         if isinstance(args, (SummariseOptions, AddNamesOptions)):
             return {
                 "Results": completed_steps[-1].result,
@@ -433,7 +450,15 @@ def run(args: CatOptions | BatOptions | RatOptions | PrepareOptions | AddNamesOp
             report(remaining_step.name, Status.SKIPPED, 0, None)
 
         if isinstance(error, (OSError, UnicodeError, EOFError)):
-            error = CatError(str(error), path=args.db_dir if is_prepare else args.output_file if is_add_names or is_summarise else args.output_prefix)
+            if is_prepare:
+                error_path = args.db_dir
+            elif is_add_names or is_summarise:
+                error_path = args.output_file
+            elif is_visualize:
+                error_path = args.out_dir
+            else:
+                error_path = args.output_prefix
+            error = CatError(str(error), path=error_path)
         if isinstance(error, CatError):
             error.step = current_step.name
             error.log_file = log_path

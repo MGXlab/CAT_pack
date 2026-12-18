@@ -1,8 +1,12 @@
 # Changelog
 
-## 7.0.1 [beta20261201]
-Minor addition. RAT can now handle interlaced/interleaved fastq files using --interlaced.
-RAT can map reads with minimap2 or minibwa (`--mapper`). `--read_type short` uses `-x sr`, `--read_type long` uses minimap2 `-x map-ont` or minibwa `-x lr`.
+## 7.0.1 [beta20261218]
+Minor additios: 
+* RAT can now handle interlaced/interleaved fastq files using --interlaced.
+* RAT can map reads with minimap2 or minibwa (`--mapper`). `--read_type short` uses `-x sr`, `--read_type long` uses minimap2 `-x map-ont` or minibwa `-x lr`.
+
+New:
+* `CAT_pack visualize` command plots RAT abundance tables. Generates: stacked bar plots, heatmaps, and an interactive Krona chart.
 
 ## 7.0.0 [beta20261109]
 * CAT, BAT, and RAT have been rewritten with an object-oriented approach.
