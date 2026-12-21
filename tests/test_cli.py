@@ -187,7 +187,7 @@ class CliTests(unittest.TestCase):
             return SimpleNamespace(db_fasta=path, names=path, nodes=path, acc2tax=path)
 
         for quiet in (False, True):
-            with self.subTest(quiet=quiet), patch("CAT_pack.cli.run_download", side_effect=download):
+            with self.subTest(quiet=quiet), patch("CAT_pack.pipeline.run_download", side_effect=download):
                 args = ["download", "--db", "nr", "--out_dir", "example-db"]
                 if quiet:
                     args.append("--quiet")
