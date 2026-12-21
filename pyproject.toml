@@ -40,6 +40,21 @@ namespaces = true
 [tool.cat_pack]
 release_date = 2026-11-09
 
+[tool.pixi.workspace]
+channels = ["conda-forge", "bioconda"]
+platforms = ["linux-64"]
+
+[tool.pixi.dependencies]
+python = ">=3.11"
+diamond = "*"
+bwa = "*"
+bwa-mem2 = "*"
+samtools = "*"
+mmseqs2 = "*"
+
+[tool.pixi.pypi-dependencies]
+CAT_pack = { path = ".", editable = true }
+
 [project.urls]
 Repository = "https://github.com/MGXlab/CAT_pack.git"
 Issues = "https://github.com/MGXlab/CAT_pack/issues"
