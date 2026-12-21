@@ -49,6 +49,8 @@ python = ">=3.11"
 diamond = "*"
 bwa = "*"
 bwa-mem2 = "*"
+minibwa = "*"
+minimap2 = "*"
 samtools = "*"
 mmseqs2 = "*"
 
