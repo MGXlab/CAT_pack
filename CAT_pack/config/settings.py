@@ -49,6 +49,8 @@ class ParserSettings:
 class ClassificationSettings:
     range_: Decimal
     fraction: Decimal
+    pident_power: Decimal
+    viral_pident_power: Decimal
     alignment_parsing: ParserSettings
     no_stars: bool = field(default=False, kw_only=True)
 

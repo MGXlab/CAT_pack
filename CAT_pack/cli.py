@@ -431,6 +431,18 @@ def cat(
             Option("--fraction", "-f",min=0.0, max=0.99,
                    help="fraction parameter", metavar="<Decimal>"),
         ] = float(CatOptions.fraction),
+        pident_power: Annotated[
+            float,
+            Option("--pident_power", min=0.0,
+                   help="Power of alignment percentage identity.",
+                   metavar="<Decimal>"),
+        ] = float(CatOptions.pident_power),
+        viral_pident_power: Annotated[
+            float,
+            Option("--viral_pident_power", min=0.0,
+                   help="Power of viral alignment percentage identity.",
+                   metavar="<Decimal>"),
+        ] = float(CatOptions.viral_pident_power),
         proteins: Annotated[
             Path | None,
             Option("--proteins_fasta", "-p",
@@ -498,6 +510,8 @@ def cat(
         bit_score_column=bit_score_column,
         range_=Decimal(str(range_)),
         fraction=Decimal(str(fraction)),
+        pident_power=Decimal(str(pident_power)),
+        viral_pident_power=Decimal(str(viral_pident_power)),
         log_file=log_file,
         output_prefix=output_prefix,
         no_stars=no_stars,
@@ -554,6 +568,18 @@ def bat(
             Option("--fraction", "-f",min=0.0, max=0.99,
                    help="f parameter", metavar="<Decimal>"),
         ] = float(BatOptions.fraction),
+        pident_power: Annotated[
+            float,
+            Option("--pident_power", min=0.0,
+                   help="Power of alignment percentage identity.",
+                   metavar="<Decimal>"),
+        ] = float(BatOptions.pident_power),
+        viral_pident_power: Annotated[
+            float,
+            Option("--viral_pident_power", min=0.0,
+                   help="Power of viral alignment percentage identity.",
+                   metavar="<Decimal>"),
+        ] = float(BatOptions.viral_pident_power),
         proteins: Annotated[
             Path | None,
             Option("--proteins_fasta", "-p",
@@ -618,6 +644,8 @@ def bat(
         alignment=alignment,
         range_=Decimal(str(int(range_) if range_ == int(range_) else range_)),
         fraction=Decimal(str(fraction)),
+        pident_power=Decimal(str(pident_power)),
+        viral_pident_power=Decimal(str(viral_pident_power)),
         log_file=log_file,
         output_prefix=output_prefix,
         aligner=aligner,
@@ -658,6 +686,8 @@ def run_annotation_cli(arguments: CatOptions | BatOptions):
     info.add_row("Aligner", arguments.aligner)
     info.add_row("Parameter r", str(arguments.range_))
     info.add_row("Fraction", str(arguments.fraction))
+    info.add_row("Percent identity power", str(arguments.pident_power))
+    info.add_row("Viral percent identity power", str(arguments.viral_pident_power))
     info.add_row("Log file", str(arguments.log_path))
 
     # group the supplied command and parameters together
@@ -795,6 +825,18 @@ def rat(contigs_fasta: Annotated[
         ] = RatOptions.bit_score_column,
         range_: Annotated[float, Option("--range", min=0, max=100)] = float(RatOptions.range_),
         fraction: Annotated[float, Option("--fraction", "-f", min=0, max=0.99)] = float(RatOptions.fraction),
+        pident_power: Annotated[
+            float,
+            Option("--pident_power", min=0.0,
+                   help="Power of alignment percentage identity.",
+                   metavar="<Decimal>"),
+        ] = float(RatOptions.pident_power),
+        viral_pident_power: Annotated[
+            float,
+            Option("--viral_pident_power", min=0.0,
+                   help="Power of viral alignment percentage identity.",
+                   metavar="<Decimal>"),
+        ] = float(RatOptions.viral_pident_power),
         top: Annotated[int, Option("--top", min=0, max=100)] = RatOptions.top,
         tmpdir: Annotated[Path | None, Option("--tmpdir")] = RatOptions.tmpdir,
         compress: Annotated[bool, Option("--compress", help="Compress the intermediate output files. Such as the alignment table.")] = RatOptions.compress,
@@ -839,6 +881,8 @@ def rat(contigs_fasta: Annotated[
         bit_score_column=bit_score_column,
         range_=Decimal(str(range_)),
         fraction=Decimal(str(fraction)),
+        pident_power=Decimal(str(pident_power)),
+        viral_pident_power=Decimal(str(viral_pident_power)),
         top=top,
         tmpdir=tmpdir,
         compress=compress,

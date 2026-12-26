@@ -50,7 +50,7 @@ def validate_parser(bit_score_column: int, tiny_out: bool, supplied_alignment: b
         bit_score_column = ParserSettings.bit_score_column
     return ParserSettings(bit_score_column)
 
-def validate_classification(range_, fraction, parser_settings) -> ClassificationSettings:
+def validate_classification(range_, fraction, pident_power, viral_pident_power, parser_settings) -> ClassificationSettings:
     checks = ValErrorCollector()
     log.debug("Checking range parameter")
     range_ = checks.check(check_number, range_, "Range", 0, 100)
@@ -58,8 +58,14 @@ def validate_classification(range_, fraction, parser_settings) -> Classification
     log.debug("Checking fraction parameter")
     fraction = checks.check(check_number, fraction, "Fraction", 0, Decimal("0.99"))
     log.info(f"Checked Fraction parameter: {fraction}")
+    log.debug("Checking pident power parameter")
+    pident_power = checks.check(check_number, pident_power, "Pident power", 0, Decimal("Infinity"))
+    log.info(f"Checked Pident power parameter: {pident_power}")
+    log.debug("Checking viral pident power parameter")
+    viral_pident_power = checks.check(check_number, viral_pident_power, "Viral pident power", 0, Decimal("Infinity"))
+    log.info(f"Checked Viral pident power parameter: {viral_pident_power}")
     checks.finish()
-    return ClassificationSettings(range_, fraction, parser_settings)
+    return ClassificationSettings(range_, fraction, pident_power, viral_pident_power, parser_settings)
 
 
 def validate_memory(options: MemoryOptions) -> MemorySettings:
@@ -397,7 +403,7 @@ def validate_cat(args: CatOptions | BatOptions, *, reuse: CatSettings | None = N
                        checks.check(validate_parser, args.bit_score_column, args.diamond.tiny_out,
                                     args.alignment is not None))
     log.info(f"Validating classification arguments")
-    classification = checks.check(validate_classification, args.range_, args.fraction, parser_settings)
+    classification = checks.check(validate_classification, args.range_, args.fraction, args.pident_power,args.viral_pident_power, parser_settings)
     log.info(f"Validating alignment arguments")
     aligner_name = checks.check(validate_aligner_options, args)
     top = checks.check(check_integer, args.top, "top", 0, 100)
@@ -449,6 +455,8 @@ def validate_cat(args: CatOptions | BatOptions, *, reuse: CatSettings | None = N
             files=files, aligner=aligner,
             memory=execution.memory,
             range_=classification.range_, fraction=classification.fraction,
+            pident_power=classification.pident_power,
+            viral_pident_power=classification.viral_pident_power,
             log_file=args.log_path, no_stars=args.no_stars,
             alignment_parsing=classification.alignment_parsing,
         )
@@ -459,6 +467,8 @@ def validate_cat(args: CatOptions | BatOptions, *, reuse: CatSettings | None = N
             files=files, aligner=aligner,
             memory=execution.memory,
             range_=classification.range_, fraction=classification.fraction,
+            pident_power=classification.pident_power,
+            viral_pident_power=classification.viral_pident_power,
             log_file=args.log_path, no_stars=args.no_stars, alignment_parsing=classification.alignment_parsing,
         )
     else:
@@ -722,7 +732,7 @@ def validate_rat_args(args: RatOptions) -> RatSettings:
     parser_settings = checks.check(validate_parser, args.bit_score_column, args.diamond.tiny_out,
                                    args.alignment_unmapped is not None)
     log.info(f"Validating classification arguments")
-    classification = checks.check(validate_classification, args.range_, args.fraction, parser_settings)
+    classification = checks.check(validate_classification, args.range_, args.fraction, args.pident_power,args.viral_pident_power, parser_settings)
     mapper_executable = None
     if mapping and mapper_choice is not None:
         mapper_executable = checks.check(shutil.which, str(args.path_to_bwa or mapper))
@@ -803,6 +813,8 @@ def validate_rat_args(args: RatOptions) -> RatSettings:
         memory=execution.memory, cat=cat_settings, bat=bat_settings,
         mapping_quality=args.mapping_quality, aligner=aligner,
         range_=classification.range_, fraction=classification.fraction,
+        pident_power=classification.pident_power,
+        viral_pident_power=classification.viral_pident_power,
         no_stars=args.no_stars, alignment_parsing=classification.alignment_parsing,
     )
 

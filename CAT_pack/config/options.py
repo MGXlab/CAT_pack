@@ -65,6 +65,8 @@ class AnnotationOptions(ExecutionOptions):
     alignment: Path | None = None
     range_: Decimal = Decimal("10.0")
     fraction: Decimal = Decimal("0.5")
+    pident_power: Decimal = Decimal("4.0")
+    viral_pident_power: Decimal = Decimal("4.0")
     log_file: Path | None = None
     output_prefix: Path = Path("out.CAT")
     diamond: DiamondOptions = field(default_factory=DiamondOptions)
