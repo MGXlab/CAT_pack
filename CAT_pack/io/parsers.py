@@ -323,6 +323,7 @@ class AlignmentInput:
     orf_offsets: np.ndarray
     hit_ids: np.ndarray
     bitscores: np.ndarray
+    pidents: np.ndarray
     hit_names: list[str]
 
     def hits_of(self, orf: int) -> slice:
@@ -395,16 +396,26 @@ class AlignmentParser:
         self.workers = workers
         self.parser_settings = parser_settings
 
-    def _read_in_batches(self, source, first_line, bitscore_index):
+    def _read_in_batches(self, source, first_line, bitscore_index, pident_index):
         import polars as pl
 
-        column_names = [f"field_{i}" for i in range(bitscore_index + 1)]
+        column_names = [f"field_{i}" for i in range(max(bitscore_index, pident_index) + 1)]
         schema = dict.fromkeys(column_names, pl.String)
-        selected_columns = [column_names[0], column_names[1], column_names[-1]]
+        selected_columns = [
+            column_names[0],
+            column_names[1],
+            column_names[bitscore_index],
+            column_names[pident_index],
+        ]
         # Parse one decimal place. After that it's stored in integers (decimal * 10)
         bitscore_column = (
-            pl.col(selected_columns[-1]).cast(pl.Decimal(precision=38, scale=1))
+            pl.col(selected_columns[2]).cast(pl.Decimal(precision=38, scale=1))
             .to_physical().cast(pl.Int64).alias("bitscore")
+        )
+
+        pident_column = (
+            pl.col(selected_columns[3]).cast(pl.Decimal(precision=38, scale=2))
+            .to_physical().cast(pl.UInt16).alias("pident")
         )
         reader_options = dict(
             has_header=False, separator="\t", quote_char=None, schema=schema,
@@ -417,16 +428,16 @@ class AlignmentParser:
             alignment_lines = chain((first_line,), source)
             for lines in iter(lambda: list(islice(alignment_lines, self._chunk_rows)), []):
                 alignment_batch = pl.read_csv("".join(lines).encode("utf-8"), **reader_options).with_columns(
-                    bitscore_column,
-                ).select([selected_columns[0], selected_columns[1], "bitscore"])
+                    bitscore_column, pident_column
+                ).select([selected_columns[0], selected_columns[1], "bitscore", "pident"])
                 if alignment_batch.height:
                     yield alignment_batch, selected_columns
             return
 
         alignment_scan = (
             pl.scan_csv(self.path, glob=False, **reader_options)
-            .with_columns(bitscore_column)
-            .select([selected_columns[0], selected_columns[1], "bitscore"])
+            .with_columns(bitscore_column, pident_column)
+            .select([selected_columns[0], selected_columns[1], "bitscore", "pident"])
         )
         batches = alignment_scan.collect_batches(chunk_size=self._chunk_rows, maintain_order=True)
         try:
@@ -452,20 +463,28 @@ class AlignmentParser:
         orf_offsets = array("q")
         hit_ids = array("i")
         bitscores = array("q")
+        pidents = array("H")
         hit_index = _HitIndex()
         with source_file as source, ExitStack() as cleanup:
             current_ORF = None
             top_bitscore = 0
             below_cutoff = False
             first_line = next(source, None)
-            bitscore_index = self.parser_settings.bit_score_column
-            # Recognize supplied compact tables independently of output-format flags.
-            if first_line is not None and bitscore_index == 11 and len(first_line.rstrip("\r\n").split("\t")) == 3:
-                bitscore_index = 2
 
-            batches = cleanup.enter_context(closing(self._read_in_batches(source, first_line, bitscore_index))) if first_line is not None else ()
+            if first_line is not None:
+                n_columns = first_line.count("\t") + 1
+
+                if n_columns == 4:
+                    bitscore_index, pident_index = 2, 3
+                elif n_columns == 12:
+                    bitscore_index, pident_index = 11, 2
+                else:
+                    raise ValueError(f"Expected 4 or 12 columns in the alignment table, found {n_columns}.")
+
+            batches = cleanup.enter_context(closing(self._read_in_batches(source, first_line, bitscore_index, pident_index))) if first_line is not None else ()
             for alignment_batch, selected_columns in batches:
                 batch_bitscores = alignment_batch["bitscore"].to_numpy()
+                batch_pidents = alignment_batch["pident"].to_numpy()
                 ORF_groups = alignment_batch[selected_columns[0]].rle()
                 n_hits_per_ORF = ORF_groups.struct.field("len").to_numpy().astype(np.int64)
                 ORF_names = np.asarray(ORF_groups.struct.field("value").to_list(), dtype=object)
@@ -501,6 +520,7 @@ class AlignmentParser:
                 batch_hit_ids = hit_index.index_hits(hit_names)
                 hit_ids.frombytes(batch_hit_ids.tobytes())
                 bitscores.frombytes(batch_bitscores[keep_hits].tobytes())
+                pidents.frombytes(batch_pidents[keep_hits].tobytes())
 
                 current_ORF = ORF_names[-1]
                 top_bitscore = int(top_bitscores[-1])
@@ -513,6 +533,7 @@ class AlignmentParser:
             orf_offsets=np.frombuffer(orf_offsets, dtype=np.int64),
             hit_ids=np.frombuffer(hit_ids, dtype=np.int32),
             bitscores=np.frombuffer(bitscores, dtype=np.int64),
+            pidents=np.frombuffer(pidents, dtype=np.uint16),
             hit_names=hit_index.get_hit_names(),
         )
 

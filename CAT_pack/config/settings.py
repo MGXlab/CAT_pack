@@ -110,7 +110,7 @@ class DiamondSettings(DiamondParameters):
             "--no-self-hits" if self.no_self_hits else "",
         ]
         if self.tiny_out:
-            command.extend(["--outfmt", "6", "qseqid", "sseqid", "bitscore"])
+            command.extend(["--outfmt", "6", "qseqid", "sseqid", "bitscore", "pident"])
         return [str(arg) for arg in command if arg != ""]
 
 
@@ -150,7 +150,7 @@ class MMseqsSettings:
             command += ["--search-type", self.search_type]
 
         if self.tiny_out:
-            command += ["--format-output", "query,target,bits"]
+            command += ["--format-output", "query,target,bits,pident"]
 
         if self.verbose:
             command += ["-v", 3]
