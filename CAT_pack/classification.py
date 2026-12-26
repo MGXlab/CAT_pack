@@ -22,11 +22,12 @@ class ClassificationEngine:
 
     def __init__(
         self, taxonomy: tax.Taxonomy, fastaid2taxid: np.ndarray,
-        fraction: Decimal, threads: int = 1,
+        fraction: Decimal, pident_power: Decimal = Decimal("0"),threads: int = 1,
     ) -> None:
         self.taxonomy = taxonomy
         self.hit2taxon = fastaid2taxid
         self.fraction = fraction
+        self.pident_power = float(pident_power)
         self.threads = threads
 
     def classify(
@@ -41,13 +42,16 @@ class ClassificationEngine:
         n_ORFs = np.array([len(entity2ORFs[name]) for name in orf_entities_names], dtype=np.int64)
         ORF_starts = np.concatenate(([0], np.cumsum(n_ORFs)))
         ORF2contig_or_bin = np.repeat(np.arange(n_entities), n_ORFs)
-        ORF2alignment_index, ORF_has_hits, LCA_per_ORF, n_hits_per_ORF, n_w_tax, top_bitscore_per_ORF = (self.per_ORF_stats(ORF_names, alignment))
-
+        ORF2alignment_index, ORF_has_hits, LCA_per_ORF, n_hits_per_ORF, n_w_tax, top_bitscore_per_ORF, top_pident_per_ORF = (self.per_ORF_stats(ORF_names, alignment))
+        weighted_top_bitscore_per_ORF = self.apply_pident_scoring(
+            top_bitscore_per_ORF,
+            top_pident_per_ORF,
+        )
         # Combine the ORF lowest common ancestors per contig (or bin)
         # and weighted by their top bit score(s)
         weighted_LCAs = tax.WeightedLCA.find(
             self.taxonomy, ORF2contig_or_bin, LCA_per_ORF,
-            top_bitscore_per_ORF, self.fraction, n_entities)
+            weighted_top_bitscore_per_ORF, self.fraction, n_entities)
         log.info("Finished Weighted LCA")
         assignment_starts = np.searchsorted(weighted_LCAs.assignment_entity, np.arange(n_entities + 1))
 
@@ -137,8 +141,26 @@ class ClassificationEngine:
         n_hits_w_tax_per_ORF[ORF_has_hits] = alignment_w_tax[alignment_indices]
 
         top_bitscore_per_ORF = np.zeros(n_ORFs, dtype=np.int64)
+        top_pident_per_ORF = np.zeros(n_ORFs, dtype=np.uint16)
         top_bitscore_per_ORF[ORF_has_hits] = alignment.bitscores[hits_start]
+        top_pident_per_ORF[ORF_has_hits] = alignment.pidents[hits_start]
 
         return (ORF2alignment_index, ORF_has_hits, LCA_per_ORF, n_hits_per_ORF,
-                n_hits_w_tax_per_ORF, top_bitscore_per_ORF)
+                n_hits_w_tax_per_ORF, top_bitscore_per_ORF, top_pident_per_ORF)
 
+    def apply_pident_scoring(
+            self, bitscores: np.ndarray, pidents: np.ndarray,
+    ) -> np.ndarray:
+        """Returns weighted bitscores for each orf of their top hit"""
+        if self.pident_power == 0:
+            return bitscores
+
+        weights = pidents / 10000.0
+        np.power(weights, self.pident_power, out=weights)
+        np.multiply(weights, bitscores, out=weights)
+        np.rint(weights, out=weights)
+
+        weights = weights.astype(np.int64)
+        np.maximum(weights, 1, out=weights, where=bitscores > 0)
+
+        return weights

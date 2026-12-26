@@ -328,7 +328,8 @@ def write_unmapped2classification(settings: RatSettings, report: Report, result:
     classifications = ClassificationEngine(
         taxonomy,
         taxonomy.taxid_of_hits(alignment.hit_names, fastaid2LCAtaxid),
-        settings.fraction, settings.threads,
+        settings.fraction, settings.pident_power,
+  settings.threads,
     ).classify(
         EntityType.SEQUENCE,
         {unclassified: [unclassified] for unclassified in result.all_unclassified},

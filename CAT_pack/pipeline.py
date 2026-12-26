@@ -163,6 +163,7 @@ def run_classification(settings: CatSettings | BatSettings, report: Report) -> t
         taxonomy=inputs.taxonomy,
         fastaid2taxid=inputs.fastaid2taxid,
         fraction=settings.fraction,
+        pident_power=settings.pident_power,
         threads=settings.threads,
     )
 
