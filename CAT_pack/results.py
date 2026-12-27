@@ -68,14 +68,24 @@ class ORFStats:
     top_pident: np.ndarray
 
 @dataclass(frozen=True)
-class Classification:
-    """Classification of all contigs or bins "entities"
-    stored as 1d numpy arrays"""
+class ClassificationResult:
     entity_type: EntityType
     entities: list[str]
-    status: np.ndarray
     orf_offsets: np.ndarray
     orf_names: list[str]
+
+    def __len__(self) -> int:
+        return len(self.entities)
+
+    def get_orfs(self, entity: int) -> slice:
+        return slice(self.orf_offsets[entity], self.orf_offsets[entity + 1])
+
+
+@dataclass(frozen=True)
+class Classification(ClassificationResult):
+    """Classification of all contigs or bins "entities"
+        stored as 1d numpy arrays"""
+    status: np.ndarray
     orf_row: np.ndarray
     orf_lca: np.ndarray
     orf_n_hits: np.ndarray
@@ -87,14 +97,8 @@ class Classification:
     alignment: AlignmentInput
     taxonomy: Taxonomy
 
-    def __len__(self) -> int:
-        return len(self.entities)
-
     def get_status(self, entity: int) -> ClassificationStatus:
         return ClassificationStatus(int(self.status[entity]))
-
-    def get_orfs(self, entity: int) -> slice:
-        return slice(self.orf_offsets[entity], self.orf_offsets[entity + 1])
 
     def get_assignments(self, entity: int) -> range:
         return range(self.assignment_offsets[entity], self.assignment_offsets[entity + 1])
@@ -102,3 +106,47 @@ class Classification:
     @property
     def n_assigned(self) -> int:
         return int(np.count_nonzero(self.status == ClassificationStatus.ASSIGNED.value))
+
+@dataclass(frozen=True)
+class ViralClassification(ClassificationResult):
+    entity_origin: np.ndarray
+    orf_origin: np.ndarray
+    stats: ORFStats
+    viral_stats: ORFStats
+    ictv_lca: WeightedLCA
+    viral_lca: WeightedLCA
+    cellular_lca: WeightedLCA
+    taxonomy: Taxonomy
+    viral_taxonomy: Taxonomy
+    alignment: AlignmentInput
+    viral_alignment: AlignmentInput
+    viral_fraction: np.ndarray
+    n_viral_orfs: np.ndarray
+    n_cellular_orfs: np.ndarray
+    possible_provirus: np.ndarray
+
+    def get_origin(self, entity: int) -> ClassificationOrigin:
+        return ClassificationOrigin(int(self.entity_origin[entity]))
+
+    @property
+    def n_assigned(self) -> int:
+        return int(np.count_nonzero(
+            self.entity_origin != ClassificationOrigin.UNCLASSIFIED
+        ))
+
+    @property
+    def n_viral(self) -> int:
+        return int(np.count_nonzero(
+            (self.entity_origin == ClassificationOrigin.ICTV)
+            | (self.entity_origin == ClassificationOrigin.VIRAL)
+        ))
+
+    @property
+    def n_cellular(self) -> int:
+        return int(np.count_nonzero(
+            self.entity_origin == ClassificationOrigin.CELLULAR
+        ))
+
+    @property
+    def n_proviruses(self) -> int:
+        return int(np.count_nonzero(self.possible_provirus))

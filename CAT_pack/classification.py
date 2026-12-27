@@ -10,7 +10,7 @@ import numpy as np
 from CAT_pack.utils.typing import EntityType
 from . import tax
 from .io.parsers import AlignmentInput
-from .results import Classification, ClassificationStatus, ClassificationOrigin, ORFStats
+from .results import Classification, ClassificationStatus, ClassificationOrigin, ORFStats, ViralClassification
 
 log = logging.getLogger("CAT_pack")
 
@@ -187,7 +187,7 @@ class ViralClassificationEngine:
         entity2ORFs: Mapping[str, Sequence[str]],
         alignment: AlignmentInput,
         viral_alignment: AlignmentInput,
-    ):
+    ) -> ViralClassification:
         entities = sorted(entity2ORFs)
         n_entities = len(entities)
 
@@ -290,6 +290,28 @@ class ViralClassificationEngine:
             & (n_cellular_ORFs >= 2)
             & (viral_fraction >= 0.2)
             & (viral_fraction < 0.8)
+        )
+
+        return ViralClassification(
+            entity_type=entity_type,
+            entities=entities,
+            orf_offsets=ORF_starts,
+            orf_names=ORF_names,
+            entity_origin=entity_origin,
+            orf_origin=classification_origin,
+            stats=ORF_stats,
+            viral_stats=viral_ORF_stats,
+            ictv_lca=ictv_LCA,
+            viral_lca=viral_LCA,
+            cellular_lca=cellular_LCA,
+            taxonomy=self.engine.taxonomy,
+            viral_taxonomy=self.viral_engine.taxonomy,
+            alignment=alignment,
+            viral_alignment=viral_alignment,
+            viral_fraction=viral_fraction,
+            n_viral_orfs=n_viral_ORFs,
+            n_cellular_orfs=n_cellular_ORFs,
+            possible_provirus=possible_provirus,
         )
 
     def find_classification_origin(self, stats: ORFStats, viral_stats: ORFStats) -> np.ndarray:
