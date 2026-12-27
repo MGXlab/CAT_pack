@@ -19,7 +19,7 @@ from urllib.parse import urlencode
 
 import io
 from CAT_pack.config.settings import DownloadOutputs, DownloadSettings, GTDBDownloadOutputs, ICTVDownloadSettings
-from CAT_pack.io.parsers import iter_genbank_annotations, optionally_compressed_handle, read_vmr_accessions
+from CAT_pack.io.parsers import VMRReference, iter_genbank_annotations, optionally_compressed_handle, read_vmr_accessions
 from CAT_pack.utils import check
 from CAT_pack.utils.errors import CatError, CheckSumError
 from CAT_pack.utils.logging import Report, Status
@@ -160,20 +160,27 @@ class ICTVDownloader:
         self.settings = settings
 
     def run(self, report: Report) -> None:
-        accession2isolates, isolates = self.read_vmr()
+        reference2isolates, isolates = self.read_vmr()
+        by_accession: dict[str, list[VMRReference]] = {}
+        for ref in reference2isolates:
+            by_accession.setdefault(ref.accession, []).append(ref)
         matches = {}
-        for versioned, accessions, proteins in self.read_annotations(list(accession2isolates), report):
+        for versioned, accessions, proteins in self.read_annotations(list(by_accession), report):
             primary, _, version = versioned.partition(".")
             for accession in accessions:
                 # Prefer the primary accession and select the latest supplied unversioned match.
                 rank = accession in (primary, versioned), int(version or 0)
-                if accession not in matches or rank > matches[accession][0]:
-                    matches[accession] = rank, proteins
+                for ref in by_accession[accession]:
+                    if ref not in matches or rank > matches[ref][0]:
+                        matches[ref] = rank, [
+                            (protein, sequence) for protein, sequence, location in proteins
+                            if ref.contains(location)
+                        ]
 
-        references = {accession: proteins for accession, (_, proteins) in matches.items()}
-        self.write_references(references, accession2isolates, isolates)
+        references = {ref: proteins for ref, (_, proteins) in matches.items()}
+        self.write_references(references, reference2isolates, isolates)
 
-    def read_vmr(self) -> tuple[dict[str, set[str]], set[str]]:
+    def read_vmr(self) -> tuple[dict[VMRReference, set[str]], set[str]]:
         vmr = self.settings.files.ictv_vmr
         if self.settings.fetch_vmr:
             log.info(f"Downloading the current ICTV VMR workbook from {self.vmr_url}.")
@@ -207,7 +214,7 @@ class ICTVDownloader:
                 yield from iter_genbank_annotations(source, set(batch))
             report("Downloading", Status.RUNNING, start + len(batch), len(accessions))
 
-    def write_references(self, references, accession2isolates: dict[str, set[str]], isolates: set[str]) -> None:
+    def write_references(self, references, accession2isolates: dict[VMRReference, set[str]], isolates: set[str]) -> None:
         files = self.settings.files
         protein2sequence: dict[str, str] = {}
         covered_isolates: set[str] = set()

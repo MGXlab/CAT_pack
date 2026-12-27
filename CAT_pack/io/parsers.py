@@ -617,9 +617,42 @@ def _vmr_cell_text(value: object) -> str:
     return "" if value is None else str(value).strip()
 
 
-def read_vmr_accessions(path: Path) -> tuple[dict[str, set[str]], set[str]]:
+@dataclass(frozen=True)
+class VMRReference:
+    accession: str
+    interval: tuple[int, int] | None = None
+
+    def contains(self, location: str) -> bool:
+        if self.interval is None:
+            return True
+        # Ignore strand, but never treat remote or unknown coordinates as local.
+        parts = re.sub(r"(?:complement|join|order)\(|\)", "", location).split(",")
+        start, end = self.interval
+        for part in parts:
+            match = re.fullmatch(r"[<>]?(\d+)(?:\.\.[<>]?(\d+))?", part)
+            if not match or not start <= int(match[1]) <= int(match[2] or match[1]) <= end:
+                return False
+        return True
+
+
+def vmr_references(cell: str) -> Iterator[VMRReference]:
+    for match in NUCLEOTIDE_ACCESSIONS.finditer(cell):
+        suffix = cell[match.end():]
+        region = re.match(r"\s*\(\s*(\d+)\s*\.{1,2}\s*(\d+)\s*\)", suffix)
+        if region:
+            start, end = map(int, region.groups())
+            if 0 < start <= end:
+                yield VMRReference(match[0], (start, end))
+                continue
+        elif not re.match(r"\s*\(\s*\d+\s*\.", suffix):
+            yield VMRReference(match[0])
+            continue
+        raise InputError(f"Invalid coordinate range for {match[0]} in VMR cell {cell!r}.")
+
+
+def read_vmr_accessions(path: Path) -> tuple[dict[VMRReference, set[str]], set[str]]:
     """Read GenBank accessions and their VMR isolate IDs."""
-    accession2isolates: dict[str, set[str]] = {}
+    accession2isolates: dict[VMRReference, set[str]] = {}
     isolates: set[str] = set()
     with open_vmr_sheet(path, {"isolate id", GENBANK_COLUMN}) as (_, columns, rows):
         for number, row in enumerate(rows, start=2):
@@ -629,7 +662,7 @@ def read_vmr_accessions(path: Path) -> tuple[dict[str, set[str]], set[str]]:
             if not re.fullmatch(r"VMR[0-9]+", isolate) or isolate in isolates:
                 raise InputError(f"Invalid or duplicate isolate ID at VMR row {number}.", path=path)
             isolates.add(isolate)
-            for accession in NUCLEOTIDE_ACCESSIONS.findall(_vmr_cell_text(row[columns[GENBANK_COLUMN]])):
+            for accession in vmr_references(_vmr_cell_text(row[columns[GENBANK_COLUMN]])):
                 accession2isolates.setdefault(accession, set()).add(isolate)
 
     if not accession2isolates:
@@ -640,7 +673,7 @@ def read_vmr_accessions(path: Path) -> tuple[dict[str, set[str]], set[str]]:
 
 def iter_genbank_annotations(
     source: TextIO, wanted: set[str],
-) -> Iterator[tuple[str, set[str], list[tuple[str, str]]]]:
+) -> Iterator[tuple[str, set[str], list[tuple[str, str, str]]]]:
     """Read the IDs and CDS annotations of selected GenBank flat-file records."""
     for end_of_record, lines in groupby(source, lambda line: line.startswith("//")):
         if end_of_record:
@@ -662,21 +695,23 @@ def iter_genbank_annotations(
             yield versioned, matches, list(iter_cds_translations(lines))
 
 
-def iter_cds_translations(lines: Iterator[str]) -> Iterator[tuple[str, str]]:
+def iter_cds_translations(lines: Iterator[str]) -> Iterator[tuple[str, str, str]]:
     feature_lines = takewhile(lambda line: line.startswith("     "), lines)
     feature = ""
     for is_header, entries in groupby(feature_lines, lambda line: bool(line[5:21].strip())):
         if is_header:
             for line in entries:
                 feature = line[5:21].strip()
+                location = line[21:].strip()
         elif feature == "CDS":
             qualifiers = "\n".join(line[21:].strip() for line in entries)
+            location += "".join(qualifiers.partition("/")[0].split())
             protein = PROTEIN_ID.search(qualifiers)
             translation = TRANSLATION.search(qualifiers)
             if protein and translation:
                 sequence = "".join(translation[1].split()).rstrip("*")
                 if sequence:
-                    yield protein[1], sequence
+                    yield protein[1], sequence, location
 
 
 def read_protein_species(
