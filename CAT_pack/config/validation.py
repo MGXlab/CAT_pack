@@ -546,6 +546,11 @@ def validate_rat_files(args: RatOptions) -> RatFiles:
     output_files = []
     checks.check(check_fasta_file, args.contigs_fasta, "Contigs FASTA")
     nodes = checks.check(check_file_not_empty, args.database / "nodes.dmp", "Taxonomy nodes file")
+    viral_nodes = None
+    if args.viral_database is not None:
+        viral_nodes = checks.check(
+            check_file_not_empty, args.viral_database / "nodes.dmp", "Viral taxonomy nodes file"
+        )
     checks.check(check_output_prefix, args.output_prefix)
     checks.check(check_output_prefix, args.log_path)
     checks.check(check_integer, args.threads, "Threads", 1, sys.maxsize)
@@ -623,33 +628,34 @@ def validate_rat_files(args: RatOptions) -> RatFiles:
             "Branching taxids",
         )
         
-        reformat_interlaced_names = False
-    if args.interlaced and len(args.read_file) != 1:
+    reformat_interlaced_names = False
+    reads = args.read_file or ()
+    if args.interlaced and len(reads) != 1:
         checks.add(InputError(
             "--interlaced needs only one --read_file.",
             hint="Use one interleaved FASTQ with --interlaced, or use "
                  "--read_file twice for separate paired-end FASTQ files.",
         ))
-    elif len(args.read_file) > 2:
+    elif len(reads) > 2:
         checks.add(InputError(
             "Too many read files",
             hint="Supply one or two read files.",
         ))
 
-    if args.read_file:
+    if reads:
         checks.check(
-            validate_read_layout, args.mapper, args.read_type, len(args.read_file),
+            validate_read_layout, args.mapper, args.read_type, len(reads),
             args.interlaced, has_bam=bool(args.bam_file),
         )
 
-    for read_file in args.read_file:
+    for read_file in reads:
         path = checks.check(check_file_not_empty, read_file, "Read file")
         read_files.append(path)
         if path is not None:
             read_length_check(path, args.read_type)
 
     long_reads = str(args.read_type).lower() == "long" and not args.bam_file
-    if args.interlaced and len(args.read_file) == 1 and read_files[0] is not None and not long_reads:
+    if args.interlaced and len(reads) == 1 and read_files[0] is not None and not long_reads:
         log.warning("Starting interleaved read file validation, this may take a while...")
         parser = FastqParser(read_files[0], interlaced=True)
         checks.check(parser.validate)
@@ -658,6 +664,7 @@ def validate_rat_files(args: RatOptions) -> RatFiles:
     files = RatFiles(
         contigs_fasta=args.contigs_fasta,
         nodes=nodes,
+        viral_nodes=viral_nodes,
         read_files=tuple(read_files),
         bam_files=tuple(bam_files),
         mapping_sam=mapping_sam,

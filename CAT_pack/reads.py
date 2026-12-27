@@ -36,7 +36,13 @@ def process_annotation_table(settings: RatSettings, output_table: Path)-> dict[s
     """
     c2c: dict[str, list[tuple[str, ...]]] = {}
     # get rank for each taxid
-    taxid2rank=tax.read_nodes(settings.files.nodes, ranks=True)
+    taxid2rank = tax.read_nodes(settings.files.nodes, ranks=True)
+    if settings.files.viral_nodes is not None:
+        for taxid, rank in tax.read_nodes(settings.files.viral_nodes, ranks=True).items():
+            if taxid in taxid2rank and taxid2rank[taxid] != rank:
+                raise InputError(f"Conflicting taxonomy ranks for taxid {taxid}.",
+                                 path=settings.files.viral_nodes)
+            taxid2rank[taxid] = rank
 
     with optionally_compressed_handle(output_table, 'r') as contigs:
 
