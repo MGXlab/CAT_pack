@@ -80,6 +80,11 @@ class ClassificationResult:
     def get_orfs(self, entity: int) -> slice:
         return slice(self.orf_offsets[entity], self.orf_offsets[entity + 1])
 
+    def get_status(self, entity: int) -> ClassificationStatus:
+        return ClassificationStatus(int(self.status[entity]))
+
+    def get_assignments(self, entity: int) -> range:
+        return range(self.assignment_offsets[entity], self.assignment_offsets[entity + 1])
 
 @dataclass(frozen=True)
 class Classification(ClassificationResult):
@@ -96,12 +101,6 @@ class Classification(ClassificationResult):
     weighted: WeightedLCA
     alignment: AlignmentInput
     taxonomy: Taxonomy
-
-    def get_status(self, entity: int) -> ClassificationStatus:
-        return ClassificationStatus(int(self.status[entity]))
-
-    def get_assignments(self, entity: int) -> range:
-        return range(self.assignment_offsets[entity], self.assignment_offsets[entity + 1])
 
     @property
     def n_assigned(self) -> int:
@@ -127,6 +126,43 @@ class ViralClassification(ClassificationResult):
 
     def get_origin(self, entity: int) -> ClassificationOrigin:
         return ClassificationOrigin(int(self.entity_origin[entity]))
+
+    def get_status(self, entity: int) -> ClassificationStatus:
+        if self.get_origin(entity) != ClassificationOrigin.UNCLASSIFIED:
+            return ClassificationStatus.ASSIGNED
+
+        orfs = self.get_orfs(entity)
+
+        if orfs.start == orfs.stop:
+            return ClassificationStatus.NO_ORFS
+
+        if not (
+            self.stats.has_hits[orfs].any()
+            or self.viral_stats.has_hits[orfs].any()
+        ):
+            return ClassificationStatus.NO_HITS
+
+        if self.n_viral_orfs[entity] + self.n_cellular_orfs[entity] == 0:
+            return ClassificationStatus.NO_TAXIDS
+
+        return ClassificationStatus.NO_LINEAGE_SUPPORT
+
+    def get_weighted_lca(self, entity: int) -> WeightedLCA:
+        origin = self.get_origin(entity)
+
+        if origin == ClassificationOrigin.ICTV:
+            return self.ictv_lca
+        if origin == ClassificationOrigin.VIRAL:
+            return self.viral_lca
+        if origin == ClassificationOrigin.CELLULAR:
+            return self.cellular_lca
+
+    def get_assignments(self, entity: int) -> range:
+        weighted = self.get_weighted_lca(entity)
+        start, end = weighted.assignment_entity.searchsorted(
+            [entity, entity + 1]
+        )
+        return range(start, end)
 
     @property
     def n_assigned(self) -> int:

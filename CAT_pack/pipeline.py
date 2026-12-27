@@ -13,7 +13,7 @@ from CAT_pack.io.download import (
 )
 from CAT_pack.utils.typing import EntityType
 from . import tax
-from .classification import ClassificationEngine
+from .classification import ClassificationEngine, ViralClassificationEngine
 from .config.options import BatOptions, CatOptions, PrepareOptions, DownloadOptions, RatOptions, AddNamesOptions, \
     SummariseOptions
 from .config.settings import BatFiles, BatSettings, CatFiles, CatSettings, DownloadOutputs, AddNamesSettings, \
@@ -30,6 +30,7 @@ from .prepare import (
 from .progress import Step
 from .reads import process_bam_file, load_classifications, extract_unclassified_sequences, run_rat_alignment, \
     write_unmapped2classification, calculate_abundances, classify_reads, write_reports
+from .results import ViralClassification
 from .tools.aligner import run_aligner
 from .tools.mapper import run_mapper
 from .tools.pyrodigal import run_protein_prediction
@@ -186,9 +187,31 @@ def run_classification(settings: CatSettings | BatSettings, report: Report) -> t
 
     total = len(inputs.entity2ORFs)
     report("Classify", Status.RUNNING, 0, total)
-    result = engine.classify(
-        inputs.entity_type, inputs.entity2ORFs, inputs.database.alignment
-    )
+
+    if inputs.viral_database is not None:
+        log.info("Starting viral classification")
+
+        viral_engine = ClassificationEngine(
+            taxonomy=inputs.viral_database.taxonomy,
+            fastaid2taxid=inputs.viral_database.fastaid2taxid,
+            fraction=settings.fraction,
+            pident_power=settings.viral_pident_power,
+            threads=settings.threads,
+        )
+
+        result = ViralClassificationEngine(engine, viral_engine).classify(
+            inputs.entity_type,
+            inputs.entity2ORFs,
+            inputs.database.alignment,
+            inputs.viral_database.alignment,
+        )
+
+    else:
+        result = engine.classify(
+            inputs.entity_type,
+            inputs.entity2ORFs,
+            inputs.database.alignment,
+        )
 
     log.info(
         "Writing classifications to %s and %s.",
@@ -206,11 +229,22 @@ def run_classification(settings: CatSettings | BatSettings, report: Report) -> t
             range_=settings.range_,
             branches=inputs.database.branches,
             no_stars=settings.no_stars,
+            viral_taxonomy=inputs.viral_database.taxonomy if inputs.viral_database else None,
+            viral_branches=inputs.viral_database.branches if inputs.viral_database else None,
         )
         for entity in range(len(result)):
             writer.write(result, entity)
             report("Classify", Status.RUNNING, entity + 1, total)
 
+
+    if isinstance(result, ViralClassification) and settings.viral_files is not None:
+        log.info(
+            "Writing %d potential proviruses to %s",
+            result.n_proviruses, settings.viral_files.provirus,
+        )
+
+        with settings.viral_files.provirus.open("w", encoding="utf-8") as output:
+            writer.write_proviruses(result, output)
     n_classified = result.n_assigned
     classification_summary(
         n_classified, total, inputs.entity_type, settings.fraction
