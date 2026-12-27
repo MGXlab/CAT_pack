@@ -1,5 +1,8 @@
 # Changelog
 
+## 7.1.0 [beta20261227]
+* New: CAT pack can now use ICTV as secondary database for improved viral classification.
+
 ## 7.0.1 [beta20261201]
 Minor additions:
 * RAT can now handle interlaced/interleaved fastq files using --interlaced.
