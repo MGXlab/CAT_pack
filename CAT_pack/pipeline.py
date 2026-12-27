@@ -17,7 +17,7 @@ from .classification import ClassificationEngine
 from .config.options import BatOptions, CatOptions, PrepareOptions, DownloadOptions, RatOptions, AddNamesOptions, \
     SummariseOptions
 from .config.settings import BatFiles, BatSettings, CatFiles, CatSettings, DownloadOutputs, AddNamesSettings, \
-    SummariseSettings
+    SummariseSettings, DiamondSettings
 from .config.validation import check_orfs_match_contigs, get_file_names, get_validated_settings, make_prefix, \
     validate_download, get_download_file_names, make_cat_options, make_bat_options
 from .io.parsers import ClassificationParser, optionally_compressed_handle, import_contig_lengths
@@ -70,6 +70,11 @@ def build_plan(args: CatOptions | BatOptions | RatOptions | PrepareOptions | Dow
                     settings, report, "pyrodigal"
                 ),
             ),
+            *([Step(
+                "Viral alignment",
+                supplied=args.viral_alignment is not None,
+                runner=run_viral_alignment,
+            )] if args.viral_database is not None else []),
             Step(
                 "Alignment",
                 supplied=args.alignment is not None,
@@ -148,6 +153,18 @@ def build_plan(args: CatOptions | BatOptions | RatOptions | PrepareOptions | Dow
         ]
     raise CatError("I haven't figured out how to build that specific plan")
 
+
+def run_viral_alignment(settings: CatSettings | BatSettings, report: Report) -> None:
+    viral_files = settings.viral_files
+
+    run_aligner(
+        replace(
+            settings.aligner,
+            database=viral_files.diamond or viral_files.mmseqs2,
+            alignment=viral_files.alignment,
+        ),
+        report,
+    )
 
 def run_classification(settings: CatSettings | BatSettings, report: Report) -> tuple[int, int, EntityType, Decimal]:
     """Load inputs, classify all entities, then write their reports."""
@@ -288,7 +305,7 @@ def annotation_steps(options, settings_name: str, label: str, supplied: bool,
         return [Step(f"Classify {label.lower()}", supplied=True)]
 
     def adapt(step):
-        if reuse_intermediates and step.name in {"Protein prediction", "Alignment"}:
+        if reuse_intermediates and step.name in {"Protein prediction", "Viral alignment", "Alignment"}:
             step = replace(step, supplied=True)
         name = f"{label}: {step.name}"
 

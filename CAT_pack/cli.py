@@ -348,6 +348,23 @@ LegacyTaxonomyOption = Annotated[Path | None, Option(
     help="Legacy taxonomy directory. Offers to move names.dmp and nodes.dmp into --database.",
 )]
 
+ViralDatabaseOption = Annotated[
+    Path | None,
+    Option(
+        "--viral_database",
+        help="Directory containing a viral database and taxonomy files.",
+        metavar="<DIR>",
+    ),
+]
+ViralAlignmentOption = Annotated[
+    Path | None,
+    Option(
+        "--viral_alignment",
+        help="Reuse an existing viral protein alignment table.",
+        metavar="<FILE>",
+    ),
+]
+
 
 def migrate_taxonomy(taxonomy: Path, database: Path, console: Console) -> None:
     """Updates the taxonomy file structure from v6 and earlier to v7 structure
@@ -421,6 +438,8 @@ def cat(
                    metavar="<directory>")
         ],
         taxonomy: LegacyTaxonomyOption = None,
+        viral_database: ViralDatabaseOption = CatOptions.viral_database,
+        viral_alignment: ViralAlignmentOption = CatOptions.viral_alignment,
         range_: Annotated[
             float,
             Option("--range", "-r", min=0.0, max=100,
@@ -505,6 +524,8 @@ def cat(
     arguments = CatOptions(
         contigs=contigs,
         database=database,
+        viral_database=viral_database,
+        viral_alignment=viral_alignment,
         proteins=proteins,
         alignment=alignment,
         bit_score_column=bit_score_column,
@@ -550,6 +571,8 @@ def bat(
                    metavar="<directory>")
         ],
         taxonomy: LegacyTaxonomyOption = None,
+        viral_database: ViralDatabaseOption = BatOptions.viral_database,
+        viral_alignment: ViralAlignmentOption = BatOptions.viral_alignment,
         bin_suffix: Annotated[str, Option(
             "--bin_suffix", "-s",
             help="Suffix of bins in bin directory.",
@@ -640,6 +663,8 @@ def bat(
         bin_suffix=bin_suffix,
         no_stars=no_stars,
         database=database,
+        viral_database=viral_database,
+        viral_alignment=viral_alignment,
         proteins=proteins,
         alignment=alignment,
         range_=Decimal(str(int(range_) if range_ == int(range_) else range_)),
@@ -788,6 +813,8 @@ def rat(contigs_fasta: Annotated[
         mode: Annotated[RatMode,
                         Option("--mode", "-m", help="Classification mode")],
         taxonomy: LegacyTaxonomyOption = None,
+        viral_database: ViralDatabaseOption = RatOptions.viral_database,
+        viral_alignment: ViralAlignmentOption = RatOptions.viral_alignment,
         output_prefix: Annotated[
             Path,
             Option("--output_prefix", "--out_prefix", "-o", metavar="<prefix>", help="Prefix for output files.")
@@ -863,6 +890,8 @@ def rat(contigs_fasta: Annotated[
     arguments = RatOptions(
         contigs_fasta=contigs_fasta,
         database=database,
+        viral_database=viral_database,
+        viral_alignment=viral_alignment,
         mode=mode,
         output_prefix=output_prefix,
         read_file=tuple(read_file) if read_file else None,

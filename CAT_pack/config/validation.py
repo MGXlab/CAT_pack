@@ -16,7 +16,7 @@ from .settings import (
     DiamondPrepareSettings, DiamondSettings, ExecutionSettings, MMseqsPrepareSettings, MMseqsSettings,
     PrepareOutputs, PrepareSettings, TaxonomyFiles, MemorySettings,
     DownloadFile, DownloadOutputs, DownloadSettings, NRUrls, GTDBUrls, GTDBDownloadOutputs, RatFiles, RatSettings,
-    AddNamesSettings, AddNamesFiles, ParserSettings, SummariseSettings, SummariseFiles, ReadMapper,
+    AddNamesSettings, AddNamesFiles, ParserSettings, SummariseSettings, SummariseFiles, ReadMapper, ViralFiles
 )
 from ..io.parsers import BinParser, FastqParser, optionally_compressed_handle
 from ..utils.check import (
@@ -410,10 +410,69 @@ def validate_cat(args: CatOptions | BatOptions, *, reuse: CatSettings | None = N
     log.info(f"Validating file arguments")
     files = checks.check(validate_cat_files, args, aligner_name, reuse.files if reuse is not None else None)
 
+    need_alignment = reuse is None and args.alignment is None
+    need_viral_alignment = (
+            args.viral_database is not None
+            and args.viral_alignment is None
+            and (reuse is None or reuse.viral_files is None)
+    )
+
+    viral_files = None
+
+    if args.viral_alignment is not None and args.viral_database is None:
+        checks.add(InputError("--viral_alignment requires --viral_database."))
+
+    if args.viral_database is not None:
+        log.info("Validating viral database")
+
+        viral_database = checks.check(
+            validate_database, args.viral_database,
+            require_diamond=need_viral_alignment and aligner_name == "diamond",
+            require_mmseqs2=need_viral_alignment and aligner_name == "mmseqs2",
+            gpu=args.mmseqs.gpu,
+        )
+
+        if reuse is not None and reuse.viral_files is not None:
+            viral_alignment = reuse.viral_files.alignment
+
+        elif args.viral_alignment is not None:
+            # DEVNOTE: There is an edge case in which NO alignments are made
+            #  against the database and the alignment file is empty, so dont
+            #  check here if file is empty only if it exists
+            # @bastiaan shall we maybe warn the user if the alignment file is empty?
+            viral_alignment = checks.check(
+                check_file, args.viral_alignment, "Viral alignment"
+            )
+
+        else:
+            suffix = ".gz" if args.compress else ""
+            viral_alignment = Path(
+                f"{args.output_prefix}.viral.alignment.{aligner_name}{suffix}"
+            )
+
+        provirus = Path(f"{args.output_prefix}.likely_proviruses.txt")
+        outputs = [provirus]
+        if need_viral_alignment:
+            outputs.append(viral_alignment)
+
+        checks.check(check_outputs, outputs)
+        if viral_database is not None and viral_alignment is not None:
+            viral_files = ViralFiles(
+                names=viral_database.names,
+                nodes=viral_database.nodes,
+                fastaid2LCA=viral_database.fastaid2LCA,
+                branches=viral_database.branches,
+                diamond=viral_database.diamond,
+                mmseqs2=viral_database.mmseqs2,
+                alignment=viral_alignment,
+                provirus=provirus,
+            )
+
+
     tmpdir = args.tmpdir if args.tmpdir is not None else args.output_prefix.parent / "tmp"
     diamond = None
     mmseqs = None
-    if reuse is None and args.alignment is None:
+    if need_alignment or need_viral_alignment:
         if classification is not None and top is not None and top <= classification.range_:
             checks.add(InputError("Top must be higher than range."))
         if aligner_name == "diamond":
@@ -427,32 +486,37 @@ def validate_cat(args: CatOptions | BatOptions, *, reuse: CatSettings | None = N
     checks.finish()
 
     aligner = None
-    if reuse is None and args.alignment is None and aligner_name == "diamond":
-        aligner = DiamondSettings(
-            diamond=diamond.diamond, mode=diamond.mode, no_self_hits=diamond.no_self_hits,
-            block_size=diamond.block_size, index_chunks=diamond.index_chunks,
-            query=files.proteins_fasta, database=files.diamond_database,
-            alignment=files.alignment, tmpdir=tmpdir, threads=execution.threads,
-            top=top, compression=args.compress, verbose=execution.verbose,
-            tiny_out=args.diamond.tiny_out,
-        )
-    elif reuse is None and args.alignment is None and aligner_name == "mmseqs2":
-        aligner = MMseqsSettings(
-            mmseqs=mmseqs, query=files.proteins_fasta,
-            database=files.mmseqs2_database, alignment=files.alignment,
-            tmpdir=tmpdir, threads=execution.threads,
-            sensitivity=args.mmseqs.sensitivity,
-            split_memory_limit=args.mmseqs.split_memory_limit,
-            top=top, compression=args.compress, verbose=execution.verbose,
-            tiny_out=args.diamond.tiny_out,
-            gpu=args.mmseqs.gpu,
-        )
+    if need_alignment or need_viral_alignment:
+        alignment = files.alignment if need_alignment else viral_files.alignment
+
+        if aligner_name == "diamond":
+            aligner = DiamondSettings(
+                diamond=diamond.diamond, mode=diamond.mode, no_self_hits=diamond.no_self_hits,
+                block_size=diamond.block_size, index_chunks=diamond.index_chunks,
+                query=files.proteins_fasta,
+                database=files.diamond_database if need_alignment else viral_files.diamond,
+                alignment=alignment, tmpdir=tmpdir, threads=execution.threads,
+                top=top, compression=args.compress, verbose=execution.verbose,
+                tiny_out=args.diamond.tiny_out,
+            )
+
+        elif aligner_name == "mmseqs2":
+            aligner = MMseqsSettings(
+                mmseqs=mmseqs, query=files.proteins_fasta,
+                database=files.mmseqs2_database if need_alignment else viral_files.mmseqs2,
+                alignment=alignment, tmpdir=tmpdir, threads=execution.threads,
+                sensitivity=args.mmseqs.sensitivity,
+                split_memory_limit=args.mmseqs.split_memory_limit,
+                top=top, compression=args.compress, verbose=execution.verbose,
+                tiny_out=args.diamond.tiny_out,
+                gpu=args.mmseqs.gpu,
+            )
 
     if isinstance(args, BatOptions):
         return BatSettings(
             threads=execution.threads, quiet=execution.quiet,
             verbose=execution.verbose, debug=execution.debug,
-            files=files, aligner=aligner,
+            files=files, aligner=aligner, viral_files=viral_files,
             memory=execution.memory,
             range_=classification.range_, fraction=classification.fraction,
             pident_power=classification.pident_power,
@@ -464,7 +528,7 @@ def validate_cat(args: CatOptions | BatOptions, *, reuse: CatSettings | None = N
         return CatSettings(
             threads=execution.threads, quiet=execution.quiet,
             verbose=execution.verbose, debug=execution.debug,
-            files=files, aligner=aligner,
+            files=files, aligner=aligner, viral_files=viral_files,
             memory=execution.memory,
             range_=classification.range_, fraction=classification.fraction,
             pident_power=classification.pident_power,

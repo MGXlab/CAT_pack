@@ -70,6 +70,11 @@ class DatabaseFiles(TaxonomyFiles):
 
 
 @dataclass(frozen=True)
+class ViralFiles(DatabaseFiles):
+    alignment: Path
+    provirus: Path
+
+@dataclass(frozen=True)
 class DiamondParameters:
     diamond: Path
     mode: str
@@ -193,6 +198,7 @@ class CatSettings(ExecutionSettings, ClassificationSettings):
     files: CatFiles
     aligner: DiamondSettings | MMseqsSettings  | None
     log_file: Path
+    viral_files: ViralFiles | None = None
 
 
 @dataclass(frozen=True)
@@ -200,6 +206,7 @@ class BatSettings(ExecutionSettings, ClassificationSettings):
     files: BatFiles
     aligner: DiamondSettings | MMseqsSettings  | None
     log_file: Path
+    viral_files: ViralFiles | None = None
 
 
 @dataclass(frozen=True)
@@ -219,6 +226,7 @@ class RatFiles:
     complete_abundance: Path
     bin_abundance: Path | None
     read_classification: Path | None
+    viral_nodes: Path | None = None
     mapping_sam: Path | None = None
     mapping_bam: Path | None = None
     fastaid2LCA: Path | None = None

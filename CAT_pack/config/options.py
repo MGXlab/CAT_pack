@@ -57,9 +57,14 @@ class SummariseOptions(ExecutionOptions):
     def log_path(self) -> Path:
         return self.output_file.with_name(f"{self.output_file.name}.log")
 
+@dataclass(frozen=True, kw_only=True)
+class ViralAnnotationOptions:
+    viral_database: Path | None = None
+    viral_alignment: Path | None = None
+
 
 @dataclass(frozen=True, kw_only=True)
-class AnnotationOptions(ExecutionOptions):
+class AnnotationOptions(ExecutionOptions, ViralAnnotationOptions):
     database: Path
     proteins: Path | None = None
     alignment: Path | None = None
