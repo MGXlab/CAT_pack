@@ -193,6 +193,27 @@ class Taxonomy:
         )
         return lca_per_orf, n_hits_with_taxid
 
+    def find_descendants(self, taxid: str) -> np.ndarray:
+        """Returns a boolean array mask of a given taxon and its children/descendants."""
+
+        taxon_index = self.taxid_index.get(taxid)
+
+        if taxon_index is None:
+            return np.zeros(len(self.parents), dtype=bool)
+
+        parents = self.parents.copy()
+        parents[taxon_index] = taxon_index
+
+        for _ in range(len(parents).bit_length()):
+            next_parents = parents[parents]
+
+            if np.array_equal(next_parents, parents):
+                break
+
+            parents = next_parents
+
+        return parents == taxon_index
+
 
 @dataclass
 class WeightedLCA:

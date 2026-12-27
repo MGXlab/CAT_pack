@@ -43,6 +43,19 @@ class ClassificationStatus(IntEnum):
         }[self]
 
 
+class ClassificationOrigin(IntEnum):
+    """Origin of a classification
+
+        ICTV and VIRAL are seperate here because NR can also classify viral.
+        Viral classifications from NR fall under VIRAL and ICTV under ICTV
+
+    """
+    UNCLASSIFIED = auto()
+    ICTV = auto()
+    VIRAL = auto()
+    CELLULAR = auto()
+
+
 @dataclass(frozen=True)
 class Classification:
     """Classification of all contigs or bins "entities"

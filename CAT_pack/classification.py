@@ -10,7 +10,7 @@ import numpy as np
 from CAT_pack.utils.typing import EntityType
 from . import tax
 from .io.parsers import AlignmentInput
-from .results import Classification, ClassificationStatus
+from .results import Classification, ClassificationStatus, ClassificationOrigin
 
 log = logging.getLogger("CAT_pack")
 
