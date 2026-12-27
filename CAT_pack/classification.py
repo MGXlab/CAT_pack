@@ -252,6 +252,46 @@ class ViralClassificationEngine:
             where=total_support > 0,
         )
 
+        is_viral = (total_support > 0) & (
+                viral_fraction >= float(self.engine.fraction)
+        )
+
+        def has_assignment(result: tax.WeightedLCA) -> np.ndarray:
+            assigned = np.zeros(n_entities, dtype=bool)
+            assigned[result.assignment_entity] = True
+            return assigned
+
+        ictv_assigned = has_assignment(ictv_LCA)
+        viral_assigned = has_assignment(viral_LCA)
+        cellular_assigned = has_assignment(cellular_LCA)
+
+        entity_origin = np.full(
+            n_entities,
+            ClassificationOrigin.UNCLASSIFIED,
+            dtype=np.int8,
+        )
+
+        entity_origin[~is_viral & cellular_assigned] = ClassificationOrigin.CELLULAR
+        entity_origin[is_viral & viral_assigned] = ClassificationOrigin.VIRAL
+        entity_origin[is_viral & ictv_assigned] = ClassificationOrigin.ICTV
+
+        viral_ORFs = (
+            (classification_origin == ClassificationOrigin.ICTV)
+            | (classification_origin == ClassificationOrigin.VIRAL)
+        )
+
+        cellular_ORFs = classification_origin == ClassificationOrigin.CELLULAR
+        n_viral_ORFs = np.bincount(ORF2entity[viral_ORFs], minlength=n_entities)
+        n_cellular_ORFs = np.bincount(ORF2entity[cellular_ORFs], minlength=n_entities)
+
+        # FIXME heuristic implementation of provirus detection. Sorry Tina.
+        possible_provirus = (
+            (n_viral_ORFs >= 2)
+            & (n_cellular_ORFs >= 2)
+            & (viral_fraction >= 0.2)
+            & (viral_fraction < 0.8)
+        )
+
     def find_classification_origin(self, stats: ORFStats, viral_stats: ORFStats) -> np.ndarray:
         """Find the classification origin for each ORF"""
 
