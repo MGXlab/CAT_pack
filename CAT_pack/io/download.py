@@ -12,8 +12,10 @@ import urllib.request
 from collections import namedtuple
 from contextlib import ExitStack, contextmanager, nullcontext
 from functools import singledispatch
+from http.client import IncompleteRead
 from itertools import chain
 from time import sleep
+from urllib.error import HTTPError, URLError
 from typing import Callable
 from urllib.parse import urlencode
 
@@ -153,6 +155,7 @@ class ICTVDownloader:
     """Use GenBank CDS annotations to build the ICTV inputs for prepare."""
 
     vmr_url = "https://ictv.global/vmr/current"
+    vmr_release_url = "https://ictv.global/sites/default/files/VMR/VMR_MSL41.v1.20260729.xlsx"
     efetch_url = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi"
     batch_size = 100
 
@@ -185,7 +188,20 @@ class ICTVDownloader:
         if self.settings.fetch_vmr:
             log.info(f"Downloading the current ICTV VMR workbook from {self.vmr_url}.")
             with staged_outputs([vmr], new_outputs=True) as (workbook,):
-                download_singleton(self.vmr_url, workbook)
+                try:
+                    download_singleton(self.vmr_url, workbook)
+                except HTTPError as error:
+                    if error.code != 403:
+                        raise
+                    log.warning("ICTV returned HTTP 403 for %s. Trying the pinned VMR release %s.",
+                                self.vmr_url, self.vmr_release_url)
+                    try:
+                        download_singleton(self.vmr_release_url, workbook)
+                    except URLError as fallback_error:
+                        raise CatError(
+                            f"ICTV VMR download failed at {self.vmr_release_url}: {fallback_error}. "
+                            "Download the workbook from https://ictv.global/vmr and supply --ictv_vmr PATH."
+                        ) from fallback_error
                 return read_vmr_accessions(workbook)
         return read_vmr_accessions(vmr)
 
@@ -209,10 +225,31 @@ class ICTVDownloader:
                 params["email"] = self.settings.ncbi_email
             request = urllib.request.Request(self.efetch_url, data=urlencode(params).encode("ascii"))
             sleep(0.5)
-            with urllib.request.urlopen(request, timeout=90) as response, \
-                    io.TextIOWrapper(response, encoding="utf-8") as source:
-                yield from iter_genbank_annotations(source, set(batch))
+            yield from self._fetch_batch(request, batch, start)
             report("Downloading", Status.RUNNING, start + len(batch), len(accessions))
+
+    def _fetch_batch(self, request: urllib.request.Request, batch: list[str], start: int):
+        label = f"NCBI EFetch accessions {start + 1}-{start + len(batch)} ({batch[0]} to {batch[-1]})"
+        retries = 4
+        for attempt in range(retries + 1):
+            try:
+                with urllib.request.urlopen(request, timeout=90) as response, \
+                        io.TextIOWrapper(response, encoding="utf-8") as source:
+                    return list(iter_genbank_annotations(source, set(batch)))
+            except (URLError, TimeoutError, ConnectionError, IncompleteRead) as error:
+                delay = 2 ** (attempt + 1)
+                if isinstance(error, HTTPError):
+                    error.close()
+                    if error.code not in {408, 429, 500, 502, 503, 504}:
+                        raise CatError(f"{label} failed: {error}") from error
+                    retry_after = (error.headers or {}).get("Retry-After", "")
+                    if retry_after.isdecimal():
+                        delay = max(delay, int(retry_after))
+                if attempt == retries:
+                    raise CatError(f"{label} failed after {attempt + 1} attempts: {error}") from error
+                log.warning("%s failed: %s. Retry %d/%d in %d seconds.",
+                            label, error, attempt + 1, retries, delay)
+                sleep(delay)
 
     def write_references(self, references, accession2isolates: dict[VMRReference, set[str]], isolates: set[str]) -> None:
         files = self.settings.files
