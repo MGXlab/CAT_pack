@@ -18,7 +18,7 @@ import numpy as np
 from CAT_pack.utils.typing import EntityType
 from .reference_mapping import read_fastaid2LCAtaxid
 from .. import tax
-from ..config.settings import BatFiles, CatFiles, ParserSettings
+from ..config.settings import BatFiles, CatFiles, ParserSettings, ViralFiles
 from ..utils.errors import InputError
 
 try:
@@ -537,6 +537,12 @@ class AlignmentParser:
             hit_names=hit_index.get_hit_names(),
         )
 
+@dataclass(frozen=True, slots=True)
+class DatabaseInputs:
+    alignment: AlignmentInput
+    taxonomy: tax.Taxonomy
+    fastaid2taxid: np.ndarray  # tax.NO_TAXID for absent or unknown taxids
+    branches: set[str]
 
 @dataclass(frozen=True, slots=True)
 class ClassificationInputs:
@@ -544,16 +550,14 @@ class ClassificationInputs:
     entity2ORFs: dict[str, list[str]]
     contig_names: set[str]
     contig2ORFs: dict[str, list[str]]
-    alignment: AlignmentInput
-    taxonomy: tax.Taxonomy
-    fastaid2taxid: np.ndarray  # tax.NO_TAXID for absent or unknown taxids
-    branches: set[str]
+    database: DatabaseInputs
+    viral_database: DatabaseInputs | None = None
 
 
 class ClassificationParser:
     """Load ORF groups, accepted alignment hits, and their taxonomy data."""
 
-    def __init__(self, files: CatFiles | BatFiles, range_: Decimal,
+    def __init__(self, files: CatFiles | BatFiles, viral_files: ViralFiles, range_: Decimal,
                  parser_settings: ParserSettings, workers: int = 1) -> None:
         self.files = files
         self.range_ = range_
@@ -575,18 +579,46 @@ class ClassificationParser:
             for contig in contig_names:
                 entity2ORFs[contig] = contig2ORFs.get(contig, [])
 
-        alignment = AlignmentParser(self.files.alignment, self.range_, self.parser_settings, workers=self.workers).parse()
-        taxonomy = tax.Taxonomy.import_nodes(self.files.nodes)
+        database = self._parse_database(self.files)
 
-        fastaid2LCAtaxid = read_fastaid2LCAtaxid(self.files.fastaid2LCA, set(alignment.hit_names), workers=self.workers)
-        fastaid2taxid = taxonomy.taxid_of_hits(alignment.hit_names, fastaid2LCAtaxid)
-        branches = tax.import_taxids_with_multiple_offspring(self.files.branches)
+        viral_database = None
+        if self.viral_files is not None:
+            viral_database = self._parse_database(self.viral_files)
 
         return ClassificationInputs(
             entity_type=entity_type,
             entity2ORFs=entity2ORFs,
             contig_names=contig_names,
             contig2ORFs=contig2ORFs,
+            database=database,
+            viral_database=viral_database,
+        )
+
+    def _parse_database(self, files: CatFiles | BatFiles | ViralFiles) -> DatabaseInputs:
+        """Load alignment hits and their taxonomy"""
+
+        alignment = AlignmentParser(
+            files.alignment,
+            self.range_,
+            self.parser_settings,
+            workers=self.workers,
+        ).parse()
+
+        taxonomy = tax.Taxonomy.import_nodes(files.nodes)
+
+        fastaid2LCAtaxid = read_fastaid2LCAtaxid(
+            files.fastaid2LCA,
+            set(alignment.hit_names),
+            workers=self.workers,
+        )
+
+        fastaid2taxid = taxonomy.taxid_of_hits(
+            alignment.hit_names, fastaid2LCAtaxid
+        )
+
+        branches = tax.import_taxids_with_multiple_offspring(files.branches)
+
+        return DatabaseInputs(
             alignment=alignment,
             taxonomy=taxonomy,
             fastaid2taxid=fastaid2taxid,

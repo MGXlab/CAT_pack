@@ -171,14 +171,14 @@ def run_classification(settings: CatSettings | BatSettings, report: Report) -> t
     files: CatFiles | BatFiles = settings.files
     log = logging.getLogger("CAT_pack")
     inputs = ClassificationParser(
-        files, settings.range_, parser_settings=settings.alignment_parsing, workers=settings.threads
+        files,settings.viral_files, settings.range_, parser_settings=settings.alignment_parsing, workers=settings.threads
     ).parse()
     check_orfs_match_contigs(
         inputs.contig_names, inputs.contig2ORFs, files.proteins_fasta
     )
     engine = ClassificationEngine(
-        taxonomy=inputs.taxonomy,
-        fastaid2taxid=inputs.fastaid2taxid,
+        taxonomy=inputs.database.taxonomy,
+        fastaid2taxid=inputs.database.fastaid2taxid,
         fraction=settings.fraction,
         pident_power=settings.pident_power,
         threads=settings.threads,
@@ -187,7 +187,7 @@ def run_classification(settings: CatSettings | BatSettings, report: Report) -> t
     total = len(inputs.entity2ORFs)
     report("Classify", Status.RUNNING, 0, total)
     result = engine.classify(
-        inputs.entity_type, inputs.entity2ORFs, inputs.alignment
+        inputs.entity_type, inputs.entity2ORFs, inputs.database.alignment
     )
 
     log.info(
@@ -204,7 +204,7 @@ def run_classification(settings: CatSettings | BatSettings, report: Report) -> t
             entity_type=inputs.entity_type,
             fraction=settings.fraction,
             range_=settings.range_,
-            branches=inputs.branches,
+            branches=inputs.database.branches,
             no_stars=settings.no_stars,
         )
         for entity in range(len(result)):
