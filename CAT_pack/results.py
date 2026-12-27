@@ -56,6 +56,17 @@ class ClassificationOrigin(IntEnum):
     CELLULAR = auto()
 
 
+@dataclass(frozen=True, slots=True)
+class ORFStats:
+    """Alignment and taxonomic statistics per ORF"""
+    alignment_index: np.ndarray
+    has_hits: np.ndarray
+    lca: np.ndarray
+    n_hits: np.ndarray
+    n_hits_with_taxid: np.ndarray
+    top_bitscore: np.ndarray
+    top_pident: np.ndarray
+
 @dataclass(frozen=True)
 class Classification:
     """Classification of all contigs or bins "entities"

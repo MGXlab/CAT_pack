@@ -10,7 +10,7 @@ import numpy as np
 from CAT_pack.utils.typing import EntityType
 from . import tax
 from .io.parsers import AlignmentInput
-from .results import Classification, ClassificationStatus, ClassificationOrigin
+from .results import Classification, ClassificationStatus, ClassificationOrigin, ORFStats
 
 log = logging.getLogger("CAT_pack")
 
@@ -42,24 +42,26 @@ class ClassificationEngine:
         n_ORFs = np.array([len(entity2ORFs[name]) for name in orf_entities_names], dtype=np.int64)
         ORF_starts = np.concatenate(([0], np.cumsum(n_ORFs)))
         ORF2contig_or_bin = np.repeat(np.arange(n_entities), n_ORFs)
-        ORF2alignment_index, ORF_has_hits, LCA_per_ORF, n_hits_per_ORF, n_w_tax, top_bitscore_per_ORF, top_pident_per_ORF = (self.per_ORF_stats(ORF_names, alignment))
-        weighted_top_bitscore_per_ORF = self.apply_pident_scoring(
-            top_bitscore_per_ORF,
-            top_pident_per_ORF,
+        stats = self.per_ORF_stats(ORF_names, alignment)
+
+        weighted_bitscores = self.apply_pident_scoring(
+            stats.top_bitscore,
+            stats.top_pident,
         )
         # Combine the ORF lowest common ancestors per contig (or bin)
         # and weighted by their top bit score(s)
         weighted_LCAs = tax.WeightedLCA.find(
-            self.taxonomy, ORF2contig_or_bin, LCA_per_ORF,
-            weighted_top_bitscore_per_ORF, self.fraction, n_entities)
+            self.taxonomy, ORF2contig_or_bin, stats.lca,
+            weighted_bitscores, self.fraction, n_entities,
+        )
         log.info("Finished Weighted LCA")
         assignment_starts = np.searchsorted(weighted_LCAs.assignment_entity, np.arange(n_entities + 1))
 
         def count_per_entity(ORF_mask: np.ndarray) -> np.ndarray:
             return np.bincount(ORF2contig_or_bin[ORF_mask], minlength=n_entities)
 
-        n_ORFs_with_hits = count_per_entity(ORF_has_hits)
-        n_ORFs_with_taxid = count_per_entity(LCA_per_ORF != tax.ORF.NO_TAXID)
+        n_ORFs_with_hits = count_per_entity(stats.has_hits)
+        n_ORFs_with_taxid = count_per_entity(stats.lca != tax.ORF.NO_TAXID)
         n_assignments = np.diff(assignment_starts)
 
         # DEVNOTE: For in the devdocs. np.select picks the first matching condition
@@ -77,11 +79,11 @@ class ClassificationEngine:
             status=classification_status,
             orf_offsets=ORF_starts,
             orf_names=ORF_names,
-            orf_row=ORF2alignment_index,
-            orf_lca=LCA_per_ORF,
-            orf_n_hits=n_hits_per_ORF,
-            n_w_tax=n_w_tax,
-            orf_top_bitscore=top_bitscore_per_ORF,
+            orf_row=stats.alignment_index,
+            orf_lca=stats.lca,
+            orf_n_hits=stats.n_hits,
+            n_w_tax=stats.n_hits_with_taxid,
+            orf_top_bitscore=stats.top_bitscore,
             n_orfs_with_taxid=n_ORFs_with_taxid,
             assignment_offsets=assignment_starts,
             weighted=weighted_LCAs,
@@ -89,7 +91,7 @@ class ClassificationEngine:
             taxonomy=self.taxonomy,
         )
 
-    def per_ORF_stats(self, ORF_names: Sequence[str], alignment: AlignmentInput):
+    def per_ORF_stats(self, ORF_names: Sequence[str], alignment: AlignmentInput) -> ORFStats:
         n_ORFs = len(ORF_names)
 
         ORF2alignment_index = np.fromiter(
@@ -145,8 +147,15 @@ class ClassificationEngine:
         top_bitscore_per_ORF[ORF_has_hits] = alignment.bitscores[hits_start]
         top_pident_per_ORF[ORF_has_hits] = alignment.pidents[hits_start]
 
-        return (ORF2alignment_index, ORF_has_hits, LCA_per_ORF, n_hits_per_ORF,
-                n_hits_w_tax_per_ORF, top_bitscore_per_ORF, top_pident_per_ORF)
+        return ORFStats(
+            alignment_index=ORF2alignment_index,
+            has_hits=ORF_has_hits,
+            lca=LCA_per_ORF,
+            n_hits=n_hits_per_ORF,
+            n_hits_with_taxid=n_hits_w_tax_per_ORF,
+            top_bitscore=top_bitscore_per_ORF,
+            top_pident=top_pident_per_ORF,
+        )
 
     def apply_pident_scoring(
             self, bitscores: np.ndarray, pidents: np.ndarray,
@@ -164,3 +173,50 @@ class ClassificationEngine:
         np.maximum(weights, 1, out=weights, where=bitscores > 0)
 
         return weights
+
+class ViralClassificationEngine:
+    """Combine classifications from two databases. 1 viral and 1 GTDB/NR"""
+    def __init__(self, engine: ClassificationEngine, viral_engine: ClassificationEngine) -> None:
+        self.engine = engine
+        self.viral_engine = viral_engine
+
+    def classify(
+        self,
+        entity_type: EntityType,
+        entity2ORFs: Mapping[str, Sequence[str]],
+        alignment: AlignmentInput,
+        viral_alignment: AlignmentInput,
+    ):
+        entities = sorted(entity2ORFs)
+        n_entities = len(entities)
+
+        ORF_names = list(chain.from_iterable(
+            entity2ORFs[name] for name in entities
+        ))
+
+        n_ORFs = np.array(
+            [len(entity2ORFs[name]) for name in entities],
+            dtype=np.int64,
+        )
+
+        ORF_starts = np.concatenate(([0], np.cumsum(n_ORFs)))
+        ORF2entity = np.repeat(np.arange(n_entities), n_ORFs)
+        (
+            ORF2alignment_index,
+            ORF_has_hits,
+            LCA_per_ORF,
+            n_hits_per_ORF,
+            n_w_tax,
+            top_bitscore_per_ORF,
+            top_pident_per_ORF,
+        ) = self.engine.per_ORF_stats(ORF_names, alignment)
+
+        (
+            viral_ORF2alignment_index,
+            viral_ORF_has_hits,
+            viral_LCA_per_ORF,
+            viral_n_hits_per_ORF,
+            viral_n_w_tax,
+            viral_top_bitscore_per_ORF,
+            viral_top_pident_per_ORF,
+        ) = self.viral_engine.per_ORF_stats(ORF_names, viral_alignment)
