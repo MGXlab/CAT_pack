@@ -208,6 +208,50 @@ class ViralClassificationEngine:
         classification_origin = self.find_classification_origin(ORF_stats, viral_ORF_stats)
 
         voting_weights = self.calculate_voting_weights(ORF_stats, viral_ORF_stats, classification_origin)
+
+        def weighted_LCA(
+                origin: ClassificationOrigin,
+                taxonomy: tax.Taxonomy,
+                stats: ORFStats,
+        ) -> tax.WeightedLCA:
+            selected = classification_origin == origin
+
+            return tax.WeightedLCA.find(
+                taxonomy,
+                ORF2entity[selected],
+                stats.lca[selected],
+                voting_weights[selected],
+                self.engine.fraction,
+                n_entities,
+            )
+
+        ictv_LCA = weighted_LCA(
+            ClassificationOrigin.ICTV,
+            self.viral_engine.taxonomy,
+            viral_ORF_stats,
+        )
+
+        viral_LCA = weighted_LCA(
+            ClassificationOrigin.VIRAL,
+            self.engine.taxonomy,
+            ORF_stats,
+        )
+
+        cellular_LCA = weighted_LCA(
+            ClassificationOrigin.CELLULAR,
+            self.engine.taxonomy,
+            ORF_stats,
+        )
+        viral_support = ictv_LCA.total + viral_LCA.total
+        cellular_support = cellular_LCA.total
+        total_support = viral_support + cellular_support
+        viral_fraction = np.divide(
+            viral_support,
+            total_support,
+            out=np.zeros(n_entities, dtype=np.float64),
+            where=total_support > 0,
+        )
+
     def find_classification_origin(self, stats: ORFStats, viral_stats: ORFStats) -> np.ndarray:
         """Find the classification origin for each ORF"""
 
