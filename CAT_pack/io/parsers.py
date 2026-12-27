@@ -557,12 +557,13 @@ class ClassificationInputs:
 class ClassificationParser:
     """Load ORF groups, accepted alignment hits, and their taxonomy data."""
 
-    def __init__(self, files: CatFiles | BatFiles, viral_files: ViralFiles, range_: Decimal,
+    def __init__(self, files: CatFiles | BatFiles, viral_files: ViralFiles | None, range_: Decimal,
                  parser_settings: ParserSettings, workers: int = 1) -> None:
         self.files = files
         self.range_ = range_
         self.parser_settings = parser_settings
         self.workers = workers
+        self.viral_files = viral_files
 
     def parse(self) -> ClassificationInputs:
         contig2ORFs = FastaParser(self.files.proteins_fasta).parse_ORFs()
