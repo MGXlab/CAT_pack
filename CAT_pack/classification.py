@@ -179,6 +179,7 @@ class ViralClassificationEngine:
     def __init__(self, engine: ClassificationEngine, viral_engine: ClassificationEngine) -> None:
         self.engine = engine
         self.viral_engine = viral_engine
+        self.is_viral_taxid = engine.taxonomy.find_descendants(tax.NCBI_VIRUSES)
 
     def classify(
         self,
@@ -201,22 +202,79 @@ class ViralClassificationEngine:
 
         ORF_starts = np.concatenate(([0], np.cumsum(n_ORFs)))
         ORF2entity = np.repeat(np.arange(n_entities), n_ORFs)
-        (
-            ORF2alignment_index,
-            ORF_has_hits,
-            LCA_per_ORF,
-            n_hits_per_ORF,
-            n_w_tax,
-            top_bitscore_per_ORF,
-            top_pident_per_ORF,
-        ) = self.engine.per_ORF_stats(ORF_names, alignment)
+        ORF_stats = self.engine.per_ORF_stats(ORF_names, alignment)
+        viral_ORF_stats = self.viral_engine.per_ORF_stats(ORF_names, viral_alignment)
 
-        (
-            viral_ORF2alignment_index,
-            viral_ORF_has_hits,
-            viral_LCA_per_ORF,
-            viral_n_hits_per_ORF,
-            viral_n_w_tax,
-            viral_top_bitscore_per_ORF,
-            viral_top_pident_per_ORF,
-        ) = self.viral_engine.per_ORF_stats(ORF_names, viral_alignment)
+        classification_origin = self.find_classification_origin(ORF_stats, viral_ORF_stats)
+
+        voting_weights = self.calculate_voting_weights(ORF_stats, viral_ORF_stats, classification_origin)
+    def find_classification_origin(self, stats: ORFStats, viral_stats: ORFStats) -> np.ndarray:
+        """Find the classification origin for each ORF"""
+
+        has_taxid = stats.lca != tax.ORF.NO_TAXID
+        has_viral_taxid = viral_stats.lca != tax.ORF.NO_TAXID
+
+        is_viral = np.zeros(len(stats.lca), dtype=bool)
+        is_viral[has_taxid] = self.is_viral_taxid[stats.lca[has_taxid]]
+        classification_origin = np.full(
+            len(stats.lca),
+            ClassificationOrigin.UNCLASSIFIED,
+            dtype=np.int8,
+        )
+
+        classification_origin[has_taxid] = ClassificationOrigin.CELLULAR
+        classification_origin[is_viral] = ClassificationOrigin.VIRAL
+        classification_origin[has_viral_taxid] = ClassificationOrigin.ICTV
+
+        competing_asignments = has_taxid & has_viral_taxid & ~is_viral
+
+        # Check if there are any competing assignments
+        if np.any(competing_asignments):
+            power = self.engine.pident_power
+
+            bitscores = stats.top_bitscore[competing_asignments].astype(np.float64)
+            viral_bitscores = viral_stats.top_bitscore[competing_asignments].astype(np.float64)
+
+            if power > 0:
+                bitscores *= np.power(stats.top_pident[competing_asignments] / 10000.0, power)
+                viral_bitscores *= np.power(viral_stats.top_pident[competing_asignments] / 10000.0, power)
+
+            ### Select either ICTV classificatin or cellular abased on which bitscore value is bigger
+            classification_origin[competing_asignments] = np.where(
+                viral_bitscores >= bitscores,
+                ClassificationOrigin.ICTV.value,
+                ClassificationOrigin.CELLULAR.value,
+            )
+
+        return classification_origin
+
+    def calculate_voting_weights(
+            self,
+            ORF_stats: ORFStats,
+            viral_ORF_stats: ORFStats,
+            origin: np.ndarray,
+    ) -> np.ndarray:
+        """Calculate the contribution of each ORF to the taxonomic assignment vote"""
+
+        weights = np.zeros(len(origin), dtype=np.int64)
+
+        ictv = origin == ClassificationOrigin.ICTV
+        viral = origin == ClassificationOrigin.VIRAL
+        cellular = origin == ClassificationOrigin.CELLULAR
+
+        weights[ictv] = self.viral_engine.apply_pident_scoring(
+            viral_ORF_stats.top_bitscore[ictv],
+            viral_ORF_stats.top_pident[ictv],
+        )
+
+        weights[viral] = self.viral_engine.apply_pident_scoring(
+            ORF_stats.top_bitscore[viral],
+            ORF_stats.top_pident[viral],
+        )
+
+        weights[cellular] = self.engine.apply_pident_scoring(
+            ORF_stats.top_bitscore[cellular],
+            ORF_stats.top_pident[cellular],
+        )
+
+        return weights

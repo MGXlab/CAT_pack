@@ -18,6 +18,8 @@ from .utils.errors import InputError
 
 log = logging.getLogger("CAT_pack")
 
+NCBI_VIRUSES = "10239"
+
 class ORF(IntEnum):
     # Missing values must stay outside valid, nonnegative array positions.
     NO_HIT = -1
