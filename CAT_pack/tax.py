@@ -34,6 +34,7 @@ class Taxonomy:
         self.parents: NDArray[np.int32] = parents
         self.taxid_index: dict[str, int] = taxid_index
         self.taxids: list[str] = taxids
+        self.is_species = np.zeros(len(parents), dtype=bool)
         self.no_taxid: int = ORF.NO_TAXID
         self.prepare_LCA()
 
@@ -42,10 +43,13 @@ class Taxonomy:
         log.info(f"Loading file {nodes_dmp}.")
 
         taxid2parent: dict[str, str] = {}
+        species = bytearray()
 
         with open(nodes_dmp) as f1:
             for line in f1:
                 line = line.split("\t")
+                if line[0] not in taxid2parent:
+                    species.append(len(line) > 4 and line[4].strip() == "species")
                 taxid2parent[line[0]] = line[2]
 
         taxids = list(taxid2parent)
@@ -56,7 +60,22 @@ class Taxonomy:
         # internal position to parents internal position
         parents = np.fromiter((taxid_index[taxid2parent[taxid]] for taxid in taxids), dtype=np.int32, count=len(taxids))
 
-        return cls(parents, taxid_index, taxids)
+        taxonomy = cls(parents, taxid_index, taxids)
+        taxonomy.is_species = np.frombuffer(species, dtype=bool)
+        return taxonomy
+
+    def above_species(self, nodes: np.ndarray) -> np.ndarray:
+        unique, inverse = np.unique(nodes, return_inverse=True)
+        adjusted = unique.copy()
+        current = unique
+        while current.size:
+            parents = self.parents[current]
+            species = self.is_species[current]
+            adjusted[species] = parents[species]
+            if np.array_equal(current, parents):
+                break
+            current = parents
+        return adjusted[inverse]
 
     def prepare_LCA(self) -> None:
         parents = self.parents

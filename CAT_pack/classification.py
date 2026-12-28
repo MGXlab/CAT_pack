@@ -17,6 +17,9 @@ log = logging.getLogger("CAT_pack")
 
 # DEVNOTE: Add a flowchart in devdocs to make this more clear for non
 # Numpy users
+MIN_PIDENT_SPECIES = 90
+
+
 class ClassificationEngine:
     """Classify ORFs and combine their total support for one contig or bin."""
 
@@ -146,6 +149,11 @@ class ClassificationEngine:
         top_pident_per_ORF = np.zeros(n_ORFs, dtype=np.uint16)
         top_bitscore_per_ORF[ORF_has_hits] = alignment.bitscores[hits_start]
         top_pident_per_ORF[ORF_has_hits] = alignment.pidents[hits_start]
+
+        # apply 90% min procent identity for species. Hardcoded for now
+        below_threshold = (LCA_per_ORF != tax.ORF.NO_TAXID) & (top_pident_per_ORF < MIN_PIDENT_SPECIES * 100)
+        if below_threshold.any():
+            LCA_per_ORF[below_threshold] = self.taxonomy.above_species(LCA_per_ORF[below_threshold])
 
         return ORFStats(
             alignment_index=ORF2alignment_index,
