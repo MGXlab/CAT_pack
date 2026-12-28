@@ -18,7 +18,7 @@ from .settings import (
     DownloadFile, DownloadOutputs, DownloadSettings, NRUrls, GTDBUrls, GTDBDownloadOutputs, RatFiles, RatSettings,
     AddNamesSettings, AddNamesFiles, ParserSettings, SummariseSettings, SummariseFiles, ReadMapper, ViralFiles
 )
-from ..io.parsers import BinParser, FastqParser, optionally_compressed_handle
+from ..io.parsers import BinParser, FastqParser, alignment_top, optionally_compressed_handle
 from ..utils.check import (
     check_db_file, check_diamond, check_fasta_file, check_folder, check_integer, check_number,
     check_output_prefix, check_outputs, check_pyrodigal, check_file_not_empty, check_file,
@@ -473,6 +473,7 @@ def validate_cat(args: CatOptions | BatOptions, *, reuse: CatSettings | None = N
     diamond = None
     mmseqs = None
     if need_alignment or need_viral_alignment:
+        top = alignment_top(top)
         if classification is not None and top is not None and top <= classification.range_:
             checks.add(InputError("Top must be higher than range."))
         if aligner_name == "diamond":
@@ -834,6 +835,7 @@ def validate_rat_args(args: RatOptions) -> RatSettings:
             mmseqs = checks.check(validate_mmseqs, args.mmseqs)
             database = checks.check(validate_mmseqs_database, args.database, gpu=args.mmseqs.gpu)
         top = checks.check(check_integer, args.top, "Top", 0, 100)
+        top = alignment_top(top)
 
         if classification is not None and top is not None:
             if top <= classification.range_:

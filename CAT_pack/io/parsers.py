@@ -377,6 +377,26 @@ class _HitIndex:
         return pl.Series(hit_name_codes, dtype=pl.UInt32).cat.to(self.hit_name_dtype).cast(pl.String).to_list()
 
 
+DYNAMIC_R_ENABLED = True
+DYNAMIC_R_MIN = 2.0
+DYNAMIC_R_MAX = 10.0
+DYNAMIC_R_PIDENT_HIGH = 95.0
+DYNAMIC_R_PIDENT_LOW = 70.0
+
+
+def effective_r(top_pident, range_):
+    if not DYNAMIC_R_ENABLED or top_pident is None:
+        return range_
+    return np.interp(top_pident, [DYNAMIC_R_PIDENT_LOW, DYNAMIC_R_PIDENT_HIGH],
+                     [DYNAMIC_R_MAX, DYNAMIC_R_MIN])
+
+
+def alignment_top(top):
+    if DYNAMIC_R_ENABLED and top is not None:
+        return max(top, int(DYNAMIC_R_MAX) + 1)
+    return top
+
+
 class AlignmentParser:
     """Load DIAMOND hits within range_
 
@@ -390,8 +410,11 @@ class AlignmentParser:
 
     _chunk_rows = 100_000
 
-    def __init__(self, path: Path, range_: Decimal, parser_settings: ParserSettings, workers: int = 1) -> None:
+    def __init__(self, path: Path, range_: Decimal, parser_settings: ParserSettings, workers: int = 1,
+                 *, viral: bool = False) -> None:
         self.path = path
+        self.viral = viral
+        self.range_ = range_
         self.cutoff_numerator, self.cutoff_denominator = ((Decimal(100) - range_)/Decimal(100)).as_integer_ratio()
         self.workers = workers
         self.parser_settings = parser_settings
@@ -399,13 +422,12 @@ class AlignmentParser:
     def _read_in_batches(self, source, first_line, bitscore_index, pident_index):
         import polars as pl
 
-        column_names = [f"field_{i}" for i in range(max(bitscore_index, pident_index) + 1)]
+        column_names = [f"field_{i}" for i in range(max(bitscore_index, pident_index or 0) + 1)]
         schema = dict.fromkeys(column_names, pl.String)
         selected_columns = [
             column_names[0],
             column_names[1],
             column_names[bitscore_index],
-            column_names[pident_index],
         ]
         # Parse one decimal place. After that it's stored in integers (decimal * 10)
         bitscore_column = (
@@ -413,10 +435,13 @@ class AlignmentParser:
             .to_physical().cast(pl.Int64).alias("bitscore")
         )
 
-        pident_column = (
-            pl.col(selected_columns[3]).cast(pl.Decimal(precision=38, scale=2))
-            .to_physical().cast(pl.UInt16).alias("pident")
-        )
+        if pident_index is None:
+            pident_column = pl.lit(10000, dtype=pl.UInt16).alias("pident")
+        else:
+            pident_column = (
+                pl.col(column_names[pident_index])
+                .cast(pl.Decimal(precision=38, scale=2)).to_physical().cast(pl.UInt16).alias("pident")
+            )
         reader_options = dict(
             has_header=False, separator="\t", quote_char=None, schema=schema,
             empty_string_is_null=False, raise_if_empty=False,
@@ -468,18 +493,21 @@ class AlignmentParser:
         with source_file as source, ExitStack() as cleanup:
             current_ORF = None
             top_bitscore = 0
+            top_pident = None
             below_cutoff = False
             first_line = next(source, None)
 
             if first_line is not None:
                 n_columns = first_line.count("\t") + 1
 
-                if n_columns == 4:
+                if n_columns == 3:
+                    bitscore_index, pident_index = 2, None
+                elif n_columns == 4:
                     bitscore_index, pident_index = 2, 3
                 elif n_columns == 12:
                     bitscore_index, pident_index = 11, 2
                 else:
-                    raise ValueError(f"Expected 4 or 12 columns in the alignment table, found {n_columns}.")
+                    raise ValueError(f"Expected 3, 4 or 12 alignment columns, found {n_columns}.")
 
             batches = cleanup.enter_context(closing(self._read_in_batches(source, first_line, bitscore_index, pident_index))) if first_line is not None else ()
             for alignment_batch, selected_columns in batches:
@@ -499,12 +527,21 @@ class AlignmentParser:
                 top_bitscores = batch_bitscores[ORF_starts]
                 if continues_ORF:
                     top_bitscores[0] = top_bitscore
-                cutoff_numerator, cutoff_denominator = self.cutoff_numerator, self.cutoff_denominator
+                numerator, denominator = self.cutoff_numerator, self.cutoff_denominator
+                if DYNAMIC_R_ENABLED and not self.viral and pident_index is not None:
+                    top_ids = batch_pidents[ORF_starts]
+                    if continues_ORF:
+                        top_ids[0] = top_pident
+                    top_pident = top_ids[-1]
+                    ranges = effective_r(top_ids / 100, self.range_)
+                    # Keep integer comparisons at 0.01% identity resolution.
+                    numerator = np.rint((100 - ranges) * 10_000).astype(np.int64)
+                    denominator = 1_000_000
                 # Compare B * denominator with H * numerator
                 # DEVNOTE: Logic being here that
                 #  B >= Fraction * H  <-> B * denominator >= H * numerator
                 #  This keeps the comparison Integer only
-                hits_below_cutoff = (batch_bitscores * cutoff_denominator < np.repeat(top_bitscores * cutoff_numerator, n_hits_per_ORF))
+                hits_below_cutoff = batch_bitscores * denominator < np.repeat(top_bitscores * numerator, n_hits_per_ORF)
 
                 row_indices = np.arange(len(batch_bitscores))
                 first_below_cutoff = np.minimum.reduceat(np.where(hits_below_cutoff, row_indices, len(batch_bitscores)), ORF_starts)
@@ -603,6 +640,7 @@ class ClassificationParser:
             self.range_,
             self.parser_settings,
             workers=self.workers,
+            viral=isinstance(files, ViralFiles),
         ).parse()
 
         taxonomy = tax.Taxonomy.import_nodes(files.nodes)
