@@ -1,8 +1,9 @@
 """Shared taxonomic classification engine for CAT and BAT"""
 import logging
+from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
-from itertools import chain
+from itertools import chain, groupby
 from typing import Mapping, Sequence
 
 import numpy as np
@@ -18,6 +19,10 @@ log = logging.getLogger("CAT_pack")
 # DEVNOTE: Add a flowchart in devdocs to make this more clear for non
 # Numpy users
 MIN_PIDENT_SPECIES = 90
+VIRAL_CONTIG_RANGE = 5.0
+VIRAL_PIDENT_POWER = 4.0
+VIRAL_MIN_PIDENT_SPECIES = 95.0
+VIRAL_MIN_PIDENT_GENUS = 70.0
 
 
 class ClassificationEngine:
@@ -148,7 +153,7 @@ class ClassificationEngine:
         top_bitscore_per_ORF = np.zeros(n_ORFs, dtype=np.int64)
         top_pident_per_ORF = np.zeros(n_ORFs, dtype=np.uint16)
         top_bitscore_per_ORF[ORF_has_hits] = alignment.bitscores[hits_start]
-        top_pident_per_ORF[ORF_has_hits] = alignment.pidents[hits_start]
+        top_pident_per_ORF[ORF_has_hits] = 10000 if alignment.pidents is None else alignment.pidents[hits_start]
 
         # apply 90% min procent identity for species. Hardcoded for now
         below_threshold = (LCA_per_ORF != tax.ORF.NO_TAXID) & (top_pident_per_ORF < MIN_PIDENT_SPECIES * 100)
@@ -184,7 +189,9 @@ class ClassificationEngine:
 
 class ViralClassificationEngine:
     """Combine classifications from two databases. 1 viral and 1 GTDB/NR"""
-    def __init__(self, engine: ClassificationEngine, viral_engine: ClassificationEngine) -> None:
+    def __init__(self, engine: ClassificationEngine, viral_engine: ClassificationEngine,
+                 ictv_taxid2rank: Mapping[str, str]) -> None:
+        self.ictv_taxid2rank = ictv_taxid2rank
         self.engine = engine
         self.viral_engine = viral_engine
         self.is_viral_taxid = engine.taxonomy.find_descendants(tax.NCBI_VIRUSES)
@@ -233,10 +240,48 @@ class ViralClassificationEngine:
                 n_entities,
             )
 
-        ictv_LCA = weighted_LCA(
-            ClassificationOrigin.ICTV,
-            self.viral_engine.taxonomy,
-            viral_ORF_stats,
+        taxonomy = self.viral_engine.taxonomy
+        pidents = viral_alignment.pidents
+        ictv = classification_origin == ClassificationOrigin.ICTV
+        totals = np.zeros(n_entities, dtype=np.int64)
+        np.add.at(totals, ORF2entity[ictv], voting_weights[ictv])
+        assigned, taxa, offsets, lineage, scores = [], [], [0], [], []
+        for entity, orfs in groupby(np.flatnonzero(ictv), key=ORF2entity.__getitem__):
+            score, pid_num, pid_den = defaultdict(float), defaultdict(float), defaultdict(float)
+            for orf in orfs:
+                best = {}
+                hits = viral_alignment.hits_of(viral_ORF_stats.alignment_index[orf])
+                for i in range(hits.start, hits.stop):
+                    tid = self.viral_engine.hit2taxon[viral_alignment.hit_ids[i]]
+                    if tid == tax.ORF.NO_TAXID:
+                        continue
+                    bits = int(viral_alignment.bitscores[i])
+                    pid = float(pidents[i]) / 100 if pidents is not None else 100.0
+                    weight = bits * (pid / 100) ** VIRAL_PIDENT_POWER
+                    if tid not in best or weight > best[tid][0]:
+                        best[tid] = weight, bits, pid
+                for tid, (weight, bits, pid) in best.items():
+                    score[tid] += weight
+                    pid_num[tid] += pid * bits
+                    pid_den[tid] += bits
+
+            top = max(score.values())
+            winners = [t for t, value in score.items() if value >= top * (1 - VIRAL_CONTIG_RANGE / 100)]
+            tid = tax.find_LCA([taxonomy.find_lineage(t) for t in winners])
+            mean_pid = sum(pid_num[t] for t in winners) / sum(pid_den[t] for t in winners)
+            for rank, minimum in (("species", VIRAL_MIN_PIDENT_SPECIES), ("genus", VIRAL_MIN_PIDENT_GENUS)):
+                if self.ictv_taxid2rank[taxonomy.taxids[tid]] == rank and mean_pid < minimum:
+                    tid = taxonomy.parents[tid]
+
+            assigned.append(entity)
+            taxa.append(tid)
+            lineage.extend(taxonomy.find_lineage(tid))
+            scores.extend([top] * (len(lineage) - offsets[-1]))
+            offsets.append(len(lineage))
+
+        ictv_LCA = tax.WeightedLCA(
+            totals, np.asarray(assigned, dtype=np.int64), np.asarray(taxa, dtype=np.int64),
+            np.asarray(offsets), np.asarray(lineage, dtype=np.int32), np.asarray(scores),
         )
 
         viral_LCA = weighted_LCA(

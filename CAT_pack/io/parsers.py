@@ -323,8 +323,8 @@ class AlignmentInput:
     orf_offsets: np.ndarray
     hit_ids: np.ndarray
     bitscores: np.ndarray
-    pidents: np.ndarray
     hit_names: list[str]
+    pidents: np.ndarray | None = None
 
     def hits_of(self, orf: int) -> slice:
         return slice(self.orf_offsets[orf], self.orf_offsets[orf + 1])
@@ -399,13 +399,12 @@ class AlignmentParser:
     def _read_in_batches(self, source, first_line, bitscore_index, pident_index):
         import polars as pl
 
-        column_names = [f"field_{i}" for i in range(max(bitscore_index, pident_index) + 1)]
+        column_names = [f"field_{i}" for i in range(max(bitscore_index, pident_index or 0) + 1)]
         schema = dict.fromkeys(column_names, pl.String)
         selected_columns = [
             column_names[0],
             column_names[1],
             column_names[bitscore_index],
-            column_names[pident_index],
         ]
         # Parse one decimal place. After that it's stored in integers (decimal * 10)
         bitscore_column = (
@@ -413,8 +412,8 @@ class AlignmentParser:
             .to_physical().cast(pl.Int64).alias("bitscore")
         )
 
-        pident_column = (
-            pl.col(selected_columns[3]).cast(pl.Decimal(precision=38, scale=2))
+        pident_column = pl.lit(10000, dtype=pl.UInt16).alias("pident") if pident_index is None else (
+            pl.col(column_names[pident_index]).cast(pl.Decimal(precision=38, scale=2))
             .to_physical().cast(pl.UInt16).alias("pident")
         )
         reader_options = dict(
@@ -474,12 +473,14 @@ class AlignmentParser:
             if first_line is not None:
                 n_columns = first_line.count("\t") + 1
 
-                if n_columns == 4:
+                if n_columns == 3:
+                    bitscore_index, pident_index = 2, None
+                elif n_columns == 4:
                     bitscore_index, pident_index = 2, 3
                 elif n_columns == 12:
                     bitscore_index, pident_index = 11, 2
                 else:
-                    raise ValueError(f"Expected 4 or 12 columns in the alignment table, found {n_columns}.")
+                    raise ValueError(f"Expected 3, 4 or 12 columns in the alignment table, found {n_columns}.")
 
             batches = cleanup.enter_context(closing(self._read_in_batches(source, first_line, bitscore_index, pident_index))) if first_line is not None else ()
             for alignment_batch, selected_columns in batches:
@@ -600,7 +601,7 @@ class ClassificationParser:
 
         alignment = AlignmentParser(
             files.alignment,
-            self.range_,
+            Decimal(100) if files is self.viral_files else self.range_,
             self.parser_settings,
             workers=self.workers,
         ).parse()
