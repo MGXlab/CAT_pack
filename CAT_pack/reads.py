@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 
+import math
 import subprocess
 import sys
+from collections import defaultdict
 from dataclasses import field, dataclass
 from pathlib import Path
 from typing import Iterator
 
 from CAT_pack import tax
-from CAT_pack.classification import ClassificationEngine
+from CAT_pack.classification import CANONICAL_RANKS, ClassificationEngine
 from CAT_pack.config.settings import RatSettings
 from CAT_pack.io.parsers import FastaParser, FastqParser, optionally_compressed_handle, AlignmentParser, \
     import_contig_lengths
@@ -18,6 +20,10 @@ from CAT_pack.tools.tool_runner import tool_output
 from CAT_pack.utils.errors import ExternalToolError, InputError
 from CAT_pack.utils.logging import Report
 from CAT_pack.utils.typing import EntityType
+
+GENOME_SIZE_TSV = "/net/phage/linuxhome/chloe/databases/genome_sizes/ncbi_refseq_refrep_median_genome_sizes.tsv"
+MIN_GENOME_BREADTH = 0.02
+DEFAULT_READ_LENGTH = 150.0
 
 
 def format_lineage(lineage: str, *, no_stars: bool = False) -> str:
@@ -369,6 +375,35 @@ def calculate_abundances(
     report.progress_next()
 
     contig_length_dict, _ = get_contig_lengths(files.contigs_fasta)
+    species_contigs = defaultdict(list)
+    for contig, classification in rat_result.c2c.items():
+        if classification and classification[1][-1] == "species":
+            species_contigs[classification[0][-1].rstrip("*")].append(contig)
+
+    if species_contigs:
+        genome_sizes = {}
+        with open(GENOME_SIZE_TSV) as source:
+            next(source)
+            for line in source:
+                cols = line.split("\t")
+                genome_sizes[cols[0]] = float(cols[3])
+
+        for contigs in species_contigs.values():
+            taxids, ranks, _ = rat_result.c2c[contigs[0]]
+            lineage = [t.rstrip("*") for t in taxids]
+            default_size = 45000.0 if tax.NCBI_VIRUSES in lineage else 3500000.0
+            size = next((genome_sizes[t] for t in reversed(lineage) if t in genome_sizes), default_size)
+            length = sum(contig_length_dict[c] for c in contigs)
+            reads = sum(rat_result.mapping.contig_dict.get(c, 0) for c in contigs)
+            expected_coverage = 1.0 - math.exp(-(reads * DEFAULT_READ_LENGTH) / max(length, 1.0))
+            genome_breadth = min(1.0, (length / size) / max(expected_coverage, 1e-9))
+            if genome_breadth < MIN_GENOME_BREADTH:
+                end = len(ranks) - 1
+                while end > 1 and ranks[end - 1] not in CANONICAL_RANKS - {"species"}:
+                    end -= 1
+                for contig in contigs:
+                    rat_result.c2c[contig] = [part[:end] for part in rat_result.c2c[contig]]
+
     rat_result.contig_data = {
         contig: Abundance(n_reads, contig_length_dict[contig])
         for contig, n_reads in rat_result.mapping.contig_dict.items()

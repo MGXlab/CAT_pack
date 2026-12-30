@@ -199,8 +199,7 @@ def run_classification(settings: CatSettings | BatSettings, report: Report) -> t
             threads=settings.threads,
         )
 
-        ictv_taxid2rank = tax.read_nodes(settings.viral_files.nodes, ranks=True)
-        result = ViralClassificationEngine(engine, viral_engine, ictv_taxid2rank).classify(
+        result = ViralClassificationEngine(engine, viral_engine).classify(
             inputs.entity_type,
             inputs.entity2ORFs,
             inputs.database.alignment,

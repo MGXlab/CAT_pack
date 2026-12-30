@@ -43,13 +43,13 @@ class Taxonomy:
         log.info(f"Loading file {nodes_dmp}.")
 
         taxid2parent: dict[str, str] = {}
-        species = bytearray()
+        ranks = []
 
         with open(nodes_dmp) as f1:
             for line in f1:
                 line = line.split("\t")
                 if line[0] not in taxid2parent:
-                    species.append(len(line) > 4 and line[4].strip() == "species")
+                    ranks.append(sys.intern(line[4].strip()) if len(line) > 4 else "")
                 taxid2parent[line[0]] = line[2]
 
         taxids = list(taxid2parent)
@@ -61,7 +61,8 @@ class Taxonomy:
         parents = np.fromiter((taxid_index[taxid2parent[taxid]] for taxid in taxids), dtype=np.int32, count=len(taxids))
 
         taxonomy = cls(parents, taxid_index, taxids)
-        taxonomy.is_species = np.frombuffer(species, dtype=bool)
+        taxonomy.ranks = ranks
+        taxonomy.is_species = np.array([rank == "species" for rank in ranks])
         return taxonomy
 
     def above_species(self, nodes: np.ndarray) -> np.ndarray:
