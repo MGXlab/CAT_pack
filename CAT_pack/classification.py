@@ -265,8 +265,11 @@ class ViralClassificationEngine:
                     pid_num[tid] += pid * bits
                     pid_den[tid] += bits
 
-            top = max(score.values())
-            winners = [t for t, value in score.items() if value >= top * (1 - VIRAL_CONTIG_RANGE / 100)]
+            top_tid = max(score, key=score.get)
+            top = score[top_tid]
+            top_mean_pid = pid_num[top_tid] / pid_den[top_tid]
+            radius = max(VIRAL_CONTIG_RANGE, 2.0 * (100.0 - top_mean_pid))
+            winners = [t for t, value in score.items() if value >= top * (1.0 - radius / 100.0)]
             tid = tax.find_LCA([taxonomy.find_lineage(t) for t in winners])
             mean_pid = sum(pid_num[t] for t in winners) / sum(pid_den[t] for t in winners)
             for rank, minimum in (("species", VIRAL_MIN_PIDENT_SPECIES), ("genus", VIRAL_MIN_PIDENT_GENUS)):
