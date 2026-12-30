@@ -24,6 +24,11 @@ from CAT_pack.utils.typing import EntityType
 GENOME_SIZE_TSV = "/net/phage/linuxhome/chloe/databases/genome_sizes/ncbi_refseq_refrep_median_genome_sizes.tsv"
 MIN_GENOME_BREADTH = 0.02
 DEFAULT_READ_LENGTH = 150.0
+RANK_DEPTH = {
+    "superkingdom": 1, "domain": 1, "acellular root": 1, "realm": 1, "kingdom": 2,
+    "phylum": 3, "class": 4, "order": 5, "family": 6, "genus": 7, "subgenus": 8,
+    "species": 9, "subspecies": 10, "strain": 11, "isolate": 12,
+}
 
 
 def format_lineage(lineage: str, *, no_stars: bool = False) -> str:
@@ -391,7 +396,7 @@ def calculate_abundances(
         for contigs in species_contigs.values():
             taxids, ranks, _ = rat_result.c2c[contigs[0]]
             lineage = [t.rstrip("*") for t in taxids]
-            default_size = 45000.0 if tax.NCBI_VIRUSES in lineage else 3500000.0
+            default_size = 45000.0 if (tax.NCBI_VIRUSES in lineage or any(t.startswith("ICTV") for t in lineage)) else 3500000.0
             size = next((genome_sizes[t] for t in reversed(lineage) if t in genome_sizes), default_size)
             length = sum(contig_length_dict[c] for c in contigs)
             reads = sum(rat_result.mapping.contig_dict.get(c, 0) for c in contigs)
@@ -420,11 +425,14 @@ def calculate_abundances(
 
     for contig, contig_data in rat_result.contig_data.items():
         bin_id = rat_result.contig2bin.get(contig, "unbinned")
-        contig_data.classification = get_classification(
-            rat_result.b2c.get(bin_id, []),
-            rat_result.c2c.get(contig, []),
-            rat_result.u2c.get(contig, []),
-        )
+        bin_call = get_classification(rat_result.b2c.get(bin_id, []))
+        contig_call = get_classification(rat_result.c2c.get(contig, []))
+        if bin_call and contig_call:
+            bin_depth = max(RANK_DEPTH.get(rank, 0) for rank in bin_call[1])
+            contig_depth = max(RANK_DEPTH.get(rank, 0) for rank in contig_call[1])
+            if bin_depth < contig_depth:
+                bin_call = []
+        contig_data.classification = bin_call or contig_call or get_classification(rat_result.u2c.get(contig, []))
         taxon = (
             format_lineage(";".join(contig_data.classification[0]), no_stars=True)
             if contig_data.classification else "unclassified"
@@ -449,6 +457,14 @@ def calculate_abundances(
 
     for read in rat_result.mapping.iter_unmapped_read_ids():
         classification = get_classification(rat_result.u2c.get(read, []))
+        if classification:
+            ranks = classification[1]
+            end = len(ranks)
+            while end and not 0 < RANK_DEPTH.get(ranks[end - 1], 0) <= RANK_DEPTH["genus"]:
+                end -= 1
+            if end < len(ranks):
+                classification = get_classification([part[:end] for part in classification])
+                rat_result.u2c[read] = classification
         if classification:
             taxon = format_lineage(";".join(classification[0]), no_stars=True)
             taxon_data = rat_result.taxon_dict.setdefault(
