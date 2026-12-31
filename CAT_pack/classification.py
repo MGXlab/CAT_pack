@@ -22,7 +22,7 @@ MIN_PIDENT_SPECIES = 90
 PIDENT_POWER = 4.0
 NON_SPECIES_HIT_WEIGHT = 0.80
 DIAGNOSTIC_ORF_MARGIN = 1.02
-MIN_SPECIES_PIDENT = 99.5
+MIN_SPECIES_PIDENT = 95.0
 MIN_SPECIES_ORFS = 2
 MIN_SPECIES_DIAGNOSTIC_ORFS = 1
 MIN_GENUS_PIDENT = 70.0
@@ -59,18 +59,14 @@ class ClassificationEngine:
         ORF2contig_or_bin = np.repeat(np.arange(n_entities), n_ORFs)
         stats = self.per_ORF_stats(ORF_names, alignment)
 
-        weighted_bitscores = self.apply_pident_scoring(
-            stats.top_bitscore,
-            stats.top_pident,
-        )
         if entity_type == EntityType.CONTIG:
             weighted_LCAs = self.sum_taxon_scores(
-                alignment, stats, stats.has_hits, ORF2contig_or_bin, weighted_bitscores, n_entities, entity_type,
+                alignment, stats, stats.has_hits, ORF2contig_or_bin, n_entities, entity_type,
             )
         else:
             weighted_LCAs = tax.WeightedLCA.find(
                 self.taxonomy, ORF2contig_or_bin, stats.lca,
-                weighted_bitscores, self.fraction, n_entities,
+                self.apply_pident_scoring(stats.top_bitscore, stats.top_pident), self.fraction, n_entities,
             )
         log.info("Finished Weighted LCA")
         assignment_starts = np.searchsorted(weighted_LCAs.assignment_entity, np.arange(n_entities + 1))
@@ -109,19 +105,25 @@ class ClassificationEngine:
             taxonomy=self.taxonomy,
         )
 
-    def sum_taxon_scores(self, alignment, stats, selected, orf2entity, weights, n_entities, entity_type) -> tax.WeightedLCA:
+    def sum_taxon_scores(self, alignment, stats, selected, orf2entity, n_entities, entity_type) -> tax.WeightedLCA:
+        if alignment.pidents is None:
+            log.warning("Percent identity absent. Falling back to per-ORF WeightedLCA.")
+            return tax.WeightedLCA.find(
+                self.taxonomy, orf2entity[selected], stats.lca[selected],
+                stats.top_bitscore[selected], self.fraction, n_entities,
+            )
+
         taxonomy = self.taxonomy
         ranks = taxonomy.ranks
-        totals = tax.sum_bitscores(orf2entity[selected], stats.lca[selected], weights[selected], n_entities)
+        totals = np.zeros(n_entities, dtype=np.float64)
         assigned, taxa, offsets, lineage, scores = [], [], [0], [], []
         candidates = {}
         for entity, orfs in groupby(np.flatnonzero(selected), key=orf2entity.__getitem__):
             score, pid_sum, bits_sum = defaultdict(float), defaultdict(float), defaultdict(float)
             diagnostic = defaultdict(int)
-            n_orfs = 0
+            supporting_orfs = defaultdict(int)
             for orf in orfs:
-                n_orfs += 1
-                best = {}
+                best_weighted, best_raw = {}, {}
                 hits = alignment.hits_of(stats.alignment_index[orf])
                 for i in range(hits.start, hits.stop):
                     hit = self.hit2taxon[alignment.hit_ids[i]]
@@ -137,23 +139,27 @@ class ClassificationEngine:
                         candidates[hit] = tid, multiplier
                     tid, multiplier = candidates[hit]
                     bits = int(alignment.bitscores[i])
-                    pid = float(alignment.pidents[i]) / 100 if alignment.pidents is not None else 100.0
-                    weight = bits * (pid / 100) ** PIDENT_POWER * multiplier
-                    if tid not in best or weight > best[tid][0]:
-                        best[tid] = weight, bits, pid
+                    pid = float(alignment.pidents[i]) / 100
+                    raw = bits * (pid / 100) ** PIDENT_POWER
+                    weight = raw * multiplier
+                    if tid not in best_weighted or weight > best_weighted[tid][0]:
+                        best_weighted[tid] = weight, bits, pid
+                        best_raw[tid] = raw
 
-                if not best:
+                if not best_weighted:
                     continue
-                ordered = sorted(best, key=lambda t: best[t][0], reverse=True)
+                totals[entity] += max(w for w, _, _ in best_weighted.values())
+                ordered = sorted(best_raw, key=best_raw.get, reverse=True)
                 first = ordered[0]
-                if len(ordered) == 1 or best[first][0] > best[ordered[1]][0] * DIAGNOSTIC_ORF_MARGIN:
+                if len(ordered) == 1 or best_raw[first] > best_raw[ordered[1]] * DIAGNOSTIC_ORF_MARGIN:
                     diagnostic[first] += 1
-                for tid, (weight, bits, pid) in best.items():
+                for tid, (weight, bits, pid) in best_weighted.items():
+                    supporting_orfs[tid] += 1
                     score[tid] += weight
                     pid_sum[tid] += pid * bits
                     bits_sum[tid] += bits
 
-            if not score:
+            if not totals[entity]:
                 continue
             top = max(score, key=score.get)
             mean_pid = pid_sum[top] / max(bits_sum[top], 1e-9)
@@ -169,8 +175,11 @@ class ClassificationEngine:
                     if ranks[tid] == rank and mean_pid < minimum:
                         tid = taxonomy.parents[tid]
             else:
+                if ranks[tid] not in CANONICAL_RANKS:
+                    tid = next((t for t in taxonomy.find_lineage(tid)
+                                if ranks[t] in CANONICAL_RANKS - {"species"}), taxonomy.root[tid])
                 if ranks[tid] == "species" and (
-                    mean_pid < MIN_SPECIES_PIDENT or n_orfs < MIN_SPECIES_ORFS
+                    mean_pid < MIN_SPECIES_PIDENT or supporting_orfs[tid] < MIN_SPECIES_ORFS
                     or diagnostic[tid] < MIN_SPECIES_DIAGNOSTIC_ORFS
                 ):
                     tid = next((t for t in taxonomy.find_lineage(tid)
@@ -178,9 +187,6 @@ class ClassificationEngine:
                 if ranks[tid] == "genus" and mean_pid < MIN_GENUS_PIDENT:
                     tid = next((t for t in taxonomy.find_lineage(tid)
                                 if ranks[t] in CANONICAL_RANKS - {"species", "genus"}), taxonomy.root[tid])
-                if ranks[tid] not in CANONICAL_RANKS:
-                    tid = next((t for t in taxonomy.find_lineage(tid)
-                                if ranks[t] in CANONICAL_RANKS - {"species"}), taxonomy.root[tid])
 
             assigned.append(entity)
             taxa.append(tid)
@@ -245,14 +251,14 @@ class ClassificationEngine:
         n_hits_w_tax_per_ORF[ORF_has_hits] = alignment_w_tax[alignment_indices]
 
         top_bitscore_per_ORF = np.zeros(n_ORFs, dtype=np.int64)
-        top_pident_per_ORF = np.zeros(n_ORFs, dtype=np.uint16)
         top_bitscore_per_ORF[ORF_has_hits] = alignment.bitscores[hits_start]
-        top_pident_per_ORF[ORF_has_hits] = 10000 if alignment.pidents is None else alignment.pidents[hits_start]
-
-        # apply 90% min procent identity for species. Hardcoded for now
-        below_threshold = (LCA_per_ORF != tax.ORF.NO_TAXID) & (top_pident_per_ORF < MIN_PIDENT_SPECIES * 100)
-        if below_threshold.any():
-            LCA_per_ORF[below_threshold] = self.taxonomy.above_species(LCA_per_ORF[below_threshold])
+        top_pident_per_ORF = None
+        if alignment.pidents is not None:
+            top_pident_per_ORF = np.zeros(n_ORFs, dtype=np.uint16)
+            top_pident_per_ORF[ORF_has_hits] = alignment.pidents[hits_start]
+            below_threshold = (LCA_per_ORF != tax.ORF.NO_TAXID) & (top_pident_per_ORF < MIN_PIDENT_SPECIES * 100)
+            if below_threshold.any():
+                LCA_per_ORF[below_threshold] = self.taxonomy.above_species(LCA_per_ORF[below_threshold])
 
         return ORFStats(
             alignment_index=ORF2alignment_index,
@@ -265,10 +271,10 @@ class ClassificationEngine:
         )
 
     def apply_pident_scoring(
-            self, bitscores: np.ndarray, pidents: np.ndarray,
+            self, bitscores: np.ndarray, pidents: np.ndarray | None,
     ) -> np.ndarray:
         """Returns weighted bitscores for each orf of their top hit"""
-        if self.pident_power == 0:
+        if self.pident_power == 0 or pidents is None:
             return bitscores
 
         weights = pidents / 10000.0
@@ -320,7 +326,7 @@ class ViralClassificationEngine:
             selected = classification_origin == origin
             if entity_type == EntityType.CONTIG or origin == ClassificationOrigin.ICTV:
                 return engine.sum_taxon_scores(
-                    hits, stats, selected, ORF2entity, voting_weights, n_entities, entity_type,
+                    hits, stats, selected, ORF2entity, n_entities, entity_type,
                 )
             return tax.WeightedLCA.find(
                 engine.taxonomy, ORF2entity[selected], stats.lca[selected],
@@ -330,8 +336,15 @@ class ViralClassificationEngine:
         ictv_LCA = classify_pass(ClassificationOrigin.ICTV, self.viral_engine, viral_alignment, viral_ORF_stats)
         viral_LCA = classify_pass(ClassificationOrigin.VIRAL, self.engine, alignment, ORF_stats)
         cellular_LCA = classify_pass(ClassificationOrigin.CELLULAR, self.engine, alignment, ORF_stats)
-        viral_support = ictv_LCA.total + viral_LCA.total
-        cellular_support = cellular_LCA.total
+        viral_ORFs = (
+            (classification_origin == ClassificationOrigin.ICTV)
+            | (classification_origin == ClassificationOrigin.VIRAL)
+        )
+
+        cellular_ORFs = classification_origin == ClassificationOrigin.CELLULAR
+        # Routing still uses the original ORF votes, independent of lineage support.
+        viral_support = np.bincount(ORF2entity[viral_ORFs], voting_weights[viral_ORFs], minlength=n_entities)
+        cellular_support = np.bincount(ORF2entity[cellular_ORFs], voting_weights[cellular_ORFs], minlength=n_entities)
         total_support = viral_support + cellular_support
         viral_fraction = np.divide(
             viral_support,
@@ -363,12 +376,6 @@ class ViralClassificationEngine:
         entity_origin[is_viral & viral_assigned] = ClassificationOrigin.VIRAL
         entity_origin[is_viral & ictv_assigned] = ClassificationOrigin.ICTV
 
-        viral_ORFs = (
-            (classification_origin == ClassificationOrigin.ICTV)
-            | (classification_origin == ClassificationOrigin.VIRAL)
-        )
-
-        cellular_ORFs = classification_origin == ClassificationOrigin.CELLULAR
         n_viral_ORFs = np.bincount(ORF2entity[viral_ORFs], minlength=n_entities)
         n_cellular_ORFs = np.bincount(ORF2entity[cellular_ORFs], minlength=n_entities)
 
@@ -429,7 +436,7 @@ class ViralClassificationEngine:
             bitscores = stats.top_bitscore[competing_asignments].astype(np.float64)
             viral_bitscores = viral_stats.top_bitscore[competing_asignments].astype(np.float64)
 
-            if power > 0:
+            if power > 0 and stats.top_pident is not None and viral_stats.top_pident is not None:
                 bitscores *= np.power(stats.top_pident[competing_asignments] / 10000.0, power)
                 viral_bitscores *= np.power(viral_stats.top_pident[competing_asignments] / 10000.0, power)
 
@@ -458,17 +465,17 @@ class ViralClassificationEngine:
 
         weights[ictv] = self.viral_engine.apply_pident_scoring(
             viral_ORF_stats.top_bitscore[ictv],
-            viral_ORF_stats.top_pident[ictv],
+            None if viral_ORF_stats.top_pident is None else viral_ORF_stats.top_pident[ictv],
         )
 
         weights[viral] = self.viral_engine.apply_pident_scoring(
             ORF_stats.top_bitscore[viral],
-            ORF_stats.top_pident[viral],
+            None if ORF_stats.top_pident is None else ORF_stats.top_pident[viral],
         )
 
         weights[cellular] = self.engine.apply_pident_scoring(
             ORF_stats.top_bitscore[cellular],
-            ORF_stats.top_pident[cellular],
+            None if ORF_stats.top_pident is None else ORF_stats.top_pident[cellular],
         )
 
         return weights

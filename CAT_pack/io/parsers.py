@@ -390,7 +390,9 @@ class AlignmentParser:
 
     _chunk_rows = 100_000
 
-    def __init__(self, path: Path, range_: Decimal, parser_settings: ParserSettings, workers: int = 1) -> None:
+    def __init__(self, path: Path, range_: Decimal, parser_settings: ParserSettings, workers: int = 1,
+                 pooled: bool = False) -> None:
+        self.pooled = pooled
         self.path = path
         self.cutoff_numerator, self.cutoff_denominator = ((Decimal(100) - range_)/Decimal(100)).as_integer_ratio()
         self.workers = workers
@@ -412,7 +414,7 @@ class AlignmentParser:
             .to_physical().cast(pl.Int64).alias("bitscore")
         )
 
-        pident_column = pl.lit(10000, dtype=pl.UInt16).alias("pident") if pident_index is None else (
+        pident_column = pl.lit(None, dtype=pl.UInt16).alias("pident") if pident_index is None else (
             pl.col(column_names[pident_index]).cast(pl.Decimal(precision=38, scale=2))
             .to_physical().cast(pl.UInt16).alias("pident")
         )
@@ -463,6 +465,7 @@ class AlignmentParser:
         hit_ids = array("i")
         bitscores = array("q")
         pidents = array("H")
+        pident_index = None
         hit_index = _HitIndex()
         with source_file as source, ExitStack() as cleanup:
             current_ORF = None
@@ -485,7 +488,6 @@ class AlignmentParser:
             batches = cleanup.enter_context(closing(self._read_in_batches(source, first_line, bitscore_index, pident_index))) if first_line is not None else ()
             for alignment_batch, selected_columns in batches:
                 batch_bitscores = alignment_batch["bitscore"].to_numpy()
-                batch_pidents = alignment_batch["pident"].to_numpy()
                 ORF_groups = alignment_batch[selected_columns[0]].rle()
                 n_hits_per_ORF = ORF_groups.struct.field("len").to_numpy().astype(np.int64)
                 ORF_names = np.asarray(ORF_groups.struct.field("value").to_list(), dtype=object)
@@ -500,7 +502,8 @@ class AlignmentParser:
                 top_bitscores = batch_bitscores[ORF_starts]
                 if continues_ORF:
                     top_bitscores[0] = top_bitscore
-                cutoff_numerator, cutoff_denominator = self.cutoff_numerator, self.cutoff_denominator
+                cutoff_numerator = 0 if self.pooled and pident_index is not None else self.cutoff_numerator
+                cutoff_denominator = self.cutoff_denominator
                 # Compare B * denominator with H * numerator
                 # DEVNOTE: Logic being here that
                 #  B >= Fraction * H  <-> B * denominator >= H * numerator
@@ -521,7 +524,8 @@ class AlignmentParser:
                 batch_hit_ids = hit_index.index_hits(hit_names)
                 hit_ids.frombytes(batch_hit_ids.tobytes())
                 bitscores.frombytes(batch_bitscores[keep_hits].tobytes())
-                pidents.frombytes(batch_pidents[keep_hits].tobytes())
+                if pident_index is not None:
+                    pidents.frombytes(alignment_batch["pident"].to_numpy()[keep_hits].tobytes())
 
                 current_ORF = ORF_names[-1]
                 top_bitscore = int(top_bitscores[-1])
@@ -534,7 +538,7 @@ class AlignmentParser:
             orf_offsets=np.frombuffer(orf_offsets, dtype=np.int64),
             hit_ids=np.frombuffer(hit_ids, dtype=np.int32),
             bitscores=np.frombuffer(bitscores, dtype=np.int64),
-            pidents=np.frombuffer(pidents, dtype=np.uint16),
+            pidents=np.frombuffer(pidents, dtype=np.uint16) if pident_index is not None else None,
             hit_names=hit_index.get_hit_names(),
         )
 
@@ -601,9 +605,10 @@ class ClassificationParser:
 
         alignment = AlignmentParser(
             files.alignment,
-            Decimal(100) if files is self.viral_files else self.range_,
+            self.range_,
             self.parser_settings,
             workers=self.workers,
+            pooled=files is self.viral_files or not isinstance(self.files, BatFiles),
         ).parse()
 
         taxonomy = tax.Taxonomy.import_nodes(files.nodes)

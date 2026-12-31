@@ -22,7 +22,7 @@ from CAT_pack.utils.logging import Report
 from CAT_pack.utils.typing import EntityType
 
 GENOME_SIZE_TSV = "/net/phage/linuxhome/chloe/databases/genome_sizes/ncbi_refseq_refrep_median_genome_sizes.tsv"
-MIN_GENOME_BREADTH = 0.02
+MIN_DEPTH_ADJUSTED_LENGTH_RATIO = 0.02
 DEFAULT_READ_LENGTH = 150.0
 RANK_DEPTH = {
     "superkingdom": 1, "domain": 1, "acellular root": 1, "realm": 1, "kingdom": 2,
@@ -393,21 +393,33 @@ def calculate_abundances(
                 cols = line.split("\t")
                 genome_sizes[cols[0]] = float(cols[3])
 
-        for contigs in species_contigs.values():
-            taxids, ranks, _ = rat_result.c2c[contigs[0]]
+        demoted = set()
+        for species, contigs in species_contigs.items():
+            taxids = rat_result.c2c[contigs[0]][0]
             lineage = [t.rstrip("*") for t in taxids]
             default_size = 45000.0 if (tax.NCBI_VIRUSES in lineage or any(t.startswith("ICTV") for t in lineage)) else 3500000.0
             size = next((genome_sizes[t] for t in reversed(lineage) if t in genome_sizes), default_size)
             length = sum(contig_length_dict[c] for c in contigs)
             reads = sum(rat_result.mapping.contig_dict.get(c, 0) for c in contigs)
-            expected_coverage = 1.0 - math.exp(-(reads * DEFAULT_READ_LENGTH) / max(length, 1.0))
-            genome_breadth = min(1.0, (length / size) / max(expected_coverage, 1e-9))
-            if genome_breadth < MIN_GENOME_BREADTH:
-                end = len(ranks) - 1
-                while end > 1 and ranks[end - 1] not in CANONICAL_RANKS - {"species"}:
-                    end -= 1
-                for contig in contigs:
-                    rat_result.c2c[contig] = [part[:end] for part in rat_result.c2c[contig]]
+            if reads <= 0 or length <= 0:
+                demoted.add(species)
+                continue
+            expected_coverage = 1.0 - math.exp(-(reads * DEFAULT_READ_LENGTH) / length)
+            length_ratio = min(1.0, (length / size) / max(expected_coverage, 1e-9))
+            if length_ratio < MIN_DEPTH_ADJUSTED_LENGTH_RATIO:
+                demoted.add(species)
+
+        if demoted:
+            for table in (rat_result.c2c, rat_result.b2c):
+                for name, call in table.items():
+                    if not call or "species" not in call[1]:
+                        continue
+                    end = call[1].index("species")
+                    if call[0][end].rstrip("*") not in demoted:
+                        continue
+                    while end > 1 and call[1][end - 1] not in CANONICAL_RANKS - {"species"}:
+                        end -= 1
+                    table[name] = [part[:end] for part in call]
 
     rat_result.contig_data = {
         contig: Abundance(n_reads, contig_length_dict[contig])

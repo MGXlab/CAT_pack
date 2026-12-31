@@ -72,14 +72,12 @@ class ClassificationWriter:
 
             if origin == ClassificationOrigin.CELLULAR:
                 n_assigned = result.n_cellular_orfs[entity]
-                total = Decimal(int(weighted.total[entity]))
+                total = Decimal(str(weighted.total[entity]))
             else:
                 n_assigned = result.n_viral_orfs[entity]
-                total = Decimal(
-                    int(result.ictv_lca.total[entity])
-                    + int(result.viral_lca.total[entity])
-                    + int(result.cellular_lca.total[entity])
-                )
+                total = sum(Decimal(str(lca.total[entity])) for lca in (
+                    result.ictv_lca, result.viral_lca, result.cellular_lca,
+                ))
 
             reason = (
                 f"based on {n_assigned}/{n_orfs} ORFs "
@@ -91,7 +89,7 @@ class ClassificationWriter:
 
         else:
             weighted = result.weighted
-            total = Decimal(int(weighted.total[entity]))
+            total = Decimal(str(weighted.total[entity]))
 
             if self.entity_type == EntityType.SEQUENCE:
                 reason = f"based on {result.n_w_tax[orfs.start]} hits"
@@ -99,7 +97,7 @@ class ClassificationWriter:
                 reason = f"based on {result.n_orfs_with_taxid[entity]}/{n_orfs} ORFs"
 
         assignments = result.get_assignments(entity)
-        score_strings: dict[int, str] = {}
+        score_strings: dict[Decimal, str] = {}
 
         for index, assignment in enumerate(assignments, start=1):
             label = "taxid assigned"
@@ -110,10 +108,10 @@ class ClassificationWriter:
             lineage = self._lineage_for(taxonomy, int(weighted.assignment_taxon[assignment]))
             score_parts = []
             for value in weighted.lineage_bitscores[start:end][::-1]:
-                score = int(value)
+                score = Decimal(str(value))
                 text = score_strings.get(score)
                 if text is None:
-                    text = f"{Decimal(score) / total:.2f}"
+                    text = f"{score / total:.2f}"
                     score_strings[score] = text
                 score_parts.append(text)
             scores = ";".join(score_parts)

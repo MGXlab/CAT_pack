@@ -239,12 +239,12 @@ class Taxonomy:
 
 @dataclass
 class WeightedLCA:
-    total: NDArray[np.int64]
+    total: NDArray[np.int64] | NDArray[np.float64]
     assignment_entity: NDArray[np.int64]
     assignment_taxon: NDArray[np.int64]
     lineage_offsets: NDArray[np.int64]
     lineage_taxids: NDArray[np.int32]
-    lineage_bitscores: NDArray[np.int64]
+    lineage_bitscores: NDArray[np.int64] | NDArray[np.float64]
 
     @classmethod
     def find(

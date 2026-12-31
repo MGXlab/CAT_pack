@@ -65,7 +65,7 @@ class ORFStats:
     n_hits: np.ndarray
     n_hits_with_taxid: np.ndarray
     top_bitscore: np.ndarray
-    top_pident: np.ndarray
+    top_pident: np.ndarray | None
 
 @dataclass(frozen=True)
 class ClassificationResult:
